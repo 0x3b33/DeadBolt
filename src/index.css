@@ -1,0 +1,157 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* DeadBolt design system — warm graphite dark theme.
+   All colors are HSL channel triplets consumed via hsl(var(--token)). */
+
+@layer base {
+  :root {
+    --background: 30 8% 5%;
+    --foreground: 40 22% 91%;
+
+    --surface: 30 7% 7.5%;
+    --surface-raised: 30 6% 10%;
+    --surface-sunken: 30 8% 4%;
+
+    --card: 30 7% 7.5%;
+    --card-foreground: 40 22% 91%;
+
+    --popover: 30 6% 9%;
+    --popover-foreground: 40 22% 91%;
+
+    /* Brass accent */
+    --primary: 40 52% 68%;
+    --primary-foreground: 30 20% 8%;
+
+    --secondary: 30 6% 12%;
+    --secondary-foreground: 40 22% 91%;
+
+    --muted: 30 6% 12%;
+    --muted-foreground: 35 8% 57%;
+
+    --accent: 30 6% 13%;
+    --accent-foreground: 40 22% 91%;
+
+    /* Signal colors */
+    --safe: 148 38% 50%;
+    --safe-foreground: 150 30% 7%;
+    --danger: 3 76% 55%;
+    --danger-foreground: 0 0% 100%;
+    --warning: 36 88% 60%;
+
+    --destructive: 3 76% 55%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 30 6% 15%;
+    --border-strong: 30 6% 22%;
+    --input: 30 6% 17%;
+    --ring: 40 52% 68%;
+
+    --radius: 0.75rem;
+
+    --font-display: 'Bricolage Grotesque', 'DM Sans', sans-serif;
+    --font-body: 'DM Sans', sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+    --shadow-card: 0 1px 0 0 hsl(40 30% 90% / 0.04) inset, 0 20px 40px -24px hsl(30 40% 2% / 0.9);
+    --shadow-danger: 0 0 0 1px hsl(var(--danger) / 0.5), 0 12px 40px -12px hsl(var(--danger) / 0.55);
+    --ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+    /* Print-only receipt colours (paper + ink) */
+    --print-paper: 0 0% 100%;
+    --print-ink: 30 10% 8%;
+    --print-rule: 30 6% 78%;
+
+    --sidebar-background: 30 7% 7%;
+    --sidebar-foreground: 40 22% 91%;
+    --sidebar-primary: 40 52% 68%;
+    --sidebar-primary-foreground: 30 20% 8%;
+    --sidebar-accent: 30 6% 12%;
+    --sidebar-accent-foreground: 40 22% 91%;
+    --sidebar-border: 30 6% 15%;
+    --sidebar-ring: 40 52% 68%;
+  }
+
+  .dark {
+    color-scheme: dark;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body {
+    background-color: hsl(var(--background));
+  }
+
+  body {
+    @apply text-foreground antialiased;
+    font-family: var(--font-body);
+    background-image:
+      radial-gradient(ellipse 80% 50% at 70% -10%, hsl(var(--primary) / 0.07), transparent 60%),
+      radial-gradient(ellipse 60% 40% at 0% 100%, hsl(var(--danger) / 0.035), transparent 60%);
+    background-attachment: fixed;
+  }
+
+  ::selection {
+    background: hsl(var(--primary) / 0.3);
+  }
+}
+
+@layer components {
+  .grain::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.035;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  .panel {
+    background-color: hsl(var(--surface));
+    border: 1px solid hsl(var(--border));
+    border-radius: calc(var(--radius) + 4px);
+    box-shadow: var(--shadow-card);
+  }
+
+  .hairline-grid {
+    background-image:
+      linear-gradient(hsl(var(--border) / 0.6) 1px, transparent 1px),
+      linear-gradient(90deg, hsl(var(--border) / 0.6) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse at 60% 30%, black 20%, transparent 70%);
+  }
+}
+
+/* Valuation receipts print from a standalone document (src/lib/printReceipt.ts), not via @media print. */
+
+/* Wallet adapter modal theming — never show default purple */
+.wallet-adapter-modal-wrapper {
+  background: hsl(var(--popover)) !important;
+  border: 1px solid hsl(var(--border-strong));
+  border-radius: calc(var(--radius) + 4px) !important;
+  font-family: var(--font-body) !important;
+}
+.wallet-adapter-modal-title {
+  font-family: var(--font-display) !important;
+  color: hsl(var(--foreground)) !important;
+}
+.wallet-adapter-modal-list .wallet-adapter-button {
+  font-family: var(--font-body) !important;
+  border-radius: var(--radius) !important;
+}
+.wallet-adapter-modal-list .wallet-adapter-button:not([disabled]):hover {
+  background-color: hsl(var(--accent)) !important;
+}
+.wallet-adapter-modal-button-close {
+  background: hsl(var(--accent)) !important;
+}
+.wallet-adapter-modal-list-more {
+  color: hsl(var(--muted-foreground)) !important;
+}

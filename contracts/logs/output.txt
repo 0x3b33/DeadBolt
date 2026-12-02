@@ -1,0 +1,56 @@
+
+
+  deadbolt vault
+    config
+      ✔ initializes config with admin as treasury
+      ✔ config account is 119 bytes with version as the last byte
+      ✔ IDL no longer exposes migrate_vault or is_paused
+      ✔ rejects partner_bps above 10000
+      ✔ lets admin update config and blocks non-admins
+      ✔ updates rescue_fee_bps up to 500 and rejects 501
+    partner tiers
+      ✔ custom tier 2500 bps pays partner 25% on create_vault
+      ✔ clear_partner_tier closes the tier and reverts to config.partner_bps
+      ✔ custom tier applies to renewal on check-in
+      ✔ rejects non-admin set_partner_tier
+      ✔ rejects custom_bps above 10000
+      ✔ rejects a tier PDA belonging to another partner
+    create_vault
+      ✔ creates a vault without partner, 100% fee to treasury
+      ✔ splits year-1 fee 30/70 with partner
+      ✔ rejects timeout below sixty seconds
+      ✔ accepts a sixty second timeout
+      ✔ rejects backup wallet equal to owner
+      ✔ rejects mismatched partner account
+    deposit / withdraw / check-in
+      ✔ anyone can deposit SOL
+      ✔ rejects zero deposit
+      ✔ owner can withdraw spendable SOL
+      ✔ rejects over-withdrawal
+      ✔ rejects withdrawal by non-owner
+      ✔ check-in updates timestamp and auto-renews from vault balance
+      ✔ skips renewal silently when vault balance is insufficient
+    rescue
+      ✔ safe wallet triggers kill switch, 99.5% to safe wallet
+      ✔ owner can trigger kill switch; vault then rejects deposits
+      ✔ stranger cannot trigger kill switch
+      ✔ claim fails before timeout
+      ✔ anyone can claim an expired vault for the backup wallet
+    spl tokens
+      ✔ deposits and withdraws SPL tokens
+      ✔ sweeps tokens to safe wallet after kill switch
+    update_timeout
+      ✔ owner updates timeout and resets last_check_in without moving lamports
+      ✔ shortened timeout does not cause instant expiry
+      ✔ rejects out-of-range timeouts
+      ✔ rejects non-owner
+      ✔ rejects inactive vault
+    fee grandfathering and fee cap
+      ✔ stores locked_annual_fee equal to the creation fee
+      ✔ grandfathers existing vaults at their locked fee after a fee increase
+      ✔ enforces the 1 SOL annual fee cap in update_config
+      ✔ enforces the 1 SOL annual fee cap in initialize_config
+
+
+  41 passing (291ms)
+

@@ -1,0 +1,44 @@
+# Dependencies
+node_modules
+
+# Environment (secrets) — only the placeholder template is committed
+.env
+.env.local
+.env.*.local
+.env.development
+.env.production
+!.env.example
+
+# Lockfiles
+bun.lock
+
+# Solana keypairs — NEVER commit (deployer wallet = program upgrade authority)
+contracts/target/wallet/
+contracts/target/deploy/*-keypair.json
+*-keypair.json
+id.json
+
+# Internal notes (pitch, grants, pricing strategy) — kept local only
+internal/
+
+# Contracts (Anchor / Rust)
+contracts/.anchor
+contracts/node_modules
+contracts/target/debug
+contracts/target/release
+contracts/target/sbpf-solana-solana
+contracts/target/.rustc_info.json
+
+# Vite
+.vite
+
+# Build output
+dist
+
+# Cache
+cache
+
+# OS files
+.DS_Store
+
+
