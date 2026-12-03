@@ -1,0 +1,101 @@
+name: Build program (SBPF v3)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "contracts/programs/**"
+      - ".github/workflows/build-program.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: contracts
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libudev-dev libssl-dev
+
+      - name: Build SBPF v3 binary
+        run: |
+          set -uo pipefail
+          export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+          mkdir -p build-logs target/deploy
+          cp Cargo.lock /tmp/Cargo.lock.orig
+          echo "## SBPF v3 build attempts" >> "$GITHUB_STEP_SUMMARY"
+
+          install_agave() {
+            sh -c "$(curl -sSfL https://release.anza.xyz/v$1/install)" > /dev/null 2>&1 && solana --version
+          }
+
+          is_v3() {
+            [ -f target/deploy/workspace.so ] || return 1
+            FLAGS=$(od -An -t x4 -j 48 -N 4 target/deploy/workspace.so | tr -d ' \n')
+            echo "e_flags=$FLAGS"
+            [ "$FLAGS" = "00000003" ]
+          }
+
+          N=0
+          attempt() {
+            local NAME=$1 VERSION=$2 TOOLS_VERSION=$3
+            shift 3
+            N=$((N + 1))
+            local LOG="build-logs/attempt-$N.log"
+            echo "::group::Attempt $N: $NAME"
+            cp /tmp/Cargo.lock.orig Cargo.lock
+            rm -f target/deploy/workspace.so
+            {
+              install_agave "$VERSION" || echo "error: could not install Agave $VERSION"
+              cargo build-sbf \
+                --manifest-path programs/workspace/Cargo.toml \
+                --sbf-out-dir target/deploy \
+                --tools-version "$TOOLS_VERSION" \
+                --arch v3
+            } 2>&1 | tee "$LOG"
+            if is_v3; then
+              echo "::endgroup::"
+              {
+                echo "### Attempt $N succeeded: $NAME"
+                echo '```'
+                ls -l target/deploy/workspace.so
+                sha256sum target/deploy/workspace.so
+                echo "e_flags=0x3 (SBPF v3)"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::endgroup::"
+            {
+              echo "### Attempt $N failed: $NAME"
+              echo '```'
+              grep -E "^error|error\[|requires rustc|is not supported|e_flags=|could not" "$LOG" | head -20
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          attempt "Agave 4.3.0 + platform-tools v1.56" 4.3.0 v1.56
+          attempt "Agave 4.2.0 + platform-tools v1.56" 4.2.0 v1.56
+          attempt "Agave 4.1.0 + platform-tools v1.55" 4.1.0 v1.55
+
+          echo "::error::No strategy produced an SBPF v3 binary. See the run Summary and the build-logs artifact."
+          exit 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workspace-so
+          path: contracts/target/deploy/workspace.so
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-logs
+          path: contracts/build-logs/
+          if-no-files-found: ignore
