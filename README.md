@@ -21,24 +21,24 @@ DeadBolt lets you lock SOL and SPL tokens in your own on-chain vault with a dead
 
 | | |
 |---|---|
-| **1. Configure your vault & live CoinGecko fee receipt**<br>![Create Vault form with backup wallet, safe cold wallet and live GBP fee receipt](./docs/screenshots/01-create-vault-fee-receipt.png) | **2. Check-in timeout, Fortress preview & initial deposit**<br>![Check-in timeout presets, Fortress Multi-Shard Protection (coming soon) and 5 SOL deposit with GBP value](./docs/screenshots/02-checkin-fortress-deposit.png) |
-| **3. Fee receipt in detail (5 SOL deposit)**<br>![Fee receipt showing deposit, 0.15 SOL/yr protocol fee, 0.5% rescue fee and total in SOL and GBP](./docs/screenshots/03-fee-receipt-detail.png) | **4. 1 / 3 / 5-Year Staking Break-Even Estimator**<br>![5-year JitoSOL staking estimator with 2.31 SOL break-even deposit](./docs/screenshots/04-staking-estimator.png) |
+| **1. Configure your vault & live CoinGecko fee receipt**<br>![Create Vault form with backup wallet, safe cold wallet and live GBP fee receipt](https://github.com/jrdbacosta/DeadBolt/raw/main/docs/screenshots/01-create-vault-fee-receipt.png) | **2. Check-in timeout, Fortress preview & initial deposit**<br>![Check-in timeout presets, Fortress Multi-Shard Protection (coming soon) and 5 SOL deposit with GBP value](https://github.com/jrdbacosta/DeadBolt/raw/main/docs/screenshots/02-checkin-fortress-deposit.png) |
+| **3. Fee receipt in detail (5 SOL deposit)**<br>![Fee receipt showing deposit, 0.15 SOL/yr protocol fee, 0.5% rescue fee and total in SOL and GBP](https://github.com/jrdbacosta/DeadBolt/raw/main/docs/screenshots/03-fee-receipt-detail.png) | **4. 1 / 3 / 5-Year Staking Break-Even Estimator**<br>![5-year JitoSOL staking estimator with 2.31 SOL break-even deposit](https://github.com/jrdbacosta/DeadBolt/raw/main/docs/screenshots/04-staking-estimator.png) |
 
 ### My Vaults & Panic Dashboard
 
 **5. Vault card with live GBP balance, 30-day SOL sparkline & one-click Kill Switch**
 
-![My Vaults card: 84-day recovery countdown, 3.0009 SOL ≈ £166.28 balance, 30-day SOL sparkline, subscription status and Trigger Kill Switch button](./docs/screenshots/05-my-vaults-sparkline.png)
+![My Vaults card: 84-day recovery countdown, 3.0009 SOL ≈ £166.28 balance, 30-day SOL sparkline, subscription status and Trigger Kill Switch button](https://github.com/jrdbacosta/DeadBolt/raw/main/docs/screenshots/05-my-vaults-sparkline.png)
 
 ### Beneficiary Valuation & Tax Receipt
 
 | | |
 |---|---|
-| **6. Receipt modal after an expired-vault claim**<br>![Beneficiary Valuation & Tax Receipt modal with UTC timestamp, vault, destination, transaction signature, swept/fee/received amounts and USD/GBP totals](./docs/screenshots/06-valuation-tax-receipt-modal.png) | **7. Clean white-page print preview**<br>![Browser print preview of the standalone white-background receipt](./docs/screenshots/07-receipt-print-preview.png) |
+| **6. Receipt modal after an expired-vault claim**<br>![Beneficiary Valuation & Tax Receipt modal with UTC timestamp, vault, destination, transaction signature, swept/fee/received amounts and USD/GBP totals](https://github.com/jrdbacosta/DeadBolt/raw/main/docs/screenshots/06-valuation-tax-receipt-modal.png) | **7. Clean white-page print preview**<br>![Browser print preview of the standalone white-background receipt](https://github.com/jrdbacosta/DeadBolt/raw/main/docs/screenshots/07-receipt-print-preview.png) |
 
 **8. Saved as a 1-page PDF**
 
-![Receipt saved as a single-page PDF with CoinGecko historical price, totals, disclaimer and Solscan link](./docs/screenshots/08-receipt-pdf-one-page.png)
+![Receipt saved as a single-page PDF with CoinGecko historical price, totals, disclaimer and Solscan link](https://github.com/jrdbacosta/DeadBolt/raw/main/docs/screenshots/08-receipt-pdf-one-page.png)
 
 ---
 
@@ -56,26 +56,38 @@ npm run dev                 # http://localhost:5173
 
 That's it. With an empty `.env` the app runs **keyless**:
 
-- **Solana:** uses the public devnet RPC (`https://api.devnet.solana.com`).
+
+- **Solana:** uses the public devnet RPC (`https://api.devnet.solana.com`). With Supabase configured, RPC traffic goes through the `solana-rpc` Edge Function instead, which holds a private Helius URL as the `HELIUS_RPC_URL` secret.
+
 - **Prices:** the browser calls CoinGecko's public API (`https://api.coingecko.com/api/v3`) directly. No key is needed, but heavy use may hit public rate limits.
 
 ### Optional: use the CoinGecko Analyst API (`pro-api.coingecko.com`)
 
 The Analyst key is **never** shipped to the browser. It lives only in a Supabase Edge Function (`supabase/functions/coingecko`):
 
+
 1. Create a Supabase project and deploy the `coingecko` function from `supabase/functions/coingecko/index.ts`.
+
 2. Add `COINGECKO_API_KEY` as a secret on that project (Dashboard → Edge Functions → Secrets).
+
 3. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env`, then restart `npm run dev`.
 
 The browser now asks the function for prices. The function calls `https://pro-api.coingecko.com/api/v3` with the `x-cg-pro-api-key` header. If the key is missing or Pro returns an error, it falls back to the public API, and if the function itself is unreachable, the browser falls back to the public API directly.
 
 ### Trying it out on devnet
 
+
 1. Connect your wallet (top right). Use the in-app **faucet** button if you need devnet SOL.
-2. **Create Vault:** enter a deposit. Live USD/GBP values appear under the deposit, the 0.15 SOL/yr fee and the 0.5% rescue fee. Try the 1/3/5-year estimator.
+
+2. **Create Vault:** enter the backup (and optional safe) wallet, then send the mandatory **0.0001 SOL Test Ping** to confirm each destination is a wallet you control. Enter a deposit (V1 caps each vault at **10 SOL**). Live USD/GBP values appear under the deposit, the 0.15 SOL/yr fee and the 0.5% rescue fee. Try the 1/3/5-year estimator.
+
 3. **My Vaults:** see your vault in fiat, with a 30-day SOL sparkline and a combined SOL + SPL token **Total Protected** value.
-4. **Kill Switch:** deposit some SOL and devnet USDC into a test vault, then trigger it. SOL and USDC move in one signature, and the Beneficiary Valuation & Tax Receipt opens on confirmation. Close it, then reopen it with **View Valuation & Tax Receipt** on the swept vault card.
-5. To test a beneficiary claim, create a vault with the **1 Min (Test)** timer (devnet only), wait a minute, then claim it from the backup wallet.
+
+4. **Emergency Kill Switch:** deposit some SOL and devnet USDC into a test vault, then trigger it. SOL and USDC move in one signature, and the Beneficiary Valuation & Tax Receipt opens on confirmation. Close it, then reopen it with **View Valuation & Tax Receipt** on the swept vault card.
+
+5. To test the **90-Day Claim**, create a vault with the **1 Min (Test)** timer (devnet only), wait a minute, then claim it from the backup wallet.
+
+6. **Close Vault:** the owner can close any vault for a 0% fee. Remaining funds go back to the owner and the account's storage rent is reclaimed.
 
 ### Environment variables
 
@@ -86,56 +98,95 @@ The browser now asks the function for prices. The function calls `https://pro-ap
 | `VITE_SUPABASE_URL` | Browser | Supabase project URL (public) | Backend features off |
 | `VITE_SUPABASE_ANON_KEY` | Browser | Supabase anon key (public, RLS-protected) | Backend features off |
 | `COINGECKO_API_KEY` | **Server only** (Edge Function secret) | CoinGecko Analyst key | Public CoinGecko API |
+| `HELIUS_RPC_URL` | **Server only** (Edge Function secret) | Private Solana RPC used by the `solana-rpc` proxy | Public devnet RPC |
 
-Vite only exposes variables prefixed with `VITE_` to the browser. `COINGECKO_API_KEY` has no prefix, so it can't end up in the bundle even if it's placed in `.env` by mistake. `.env` and `.env.local` are git-ignored; only `.env.example` is committed.
+Vite only exposes variables prefixed with `VITE_` to the browser. `COINGECKO_API_KEY` and `HELIUS_RPC_URL` have no prefix, so they can't end up in the bundle even if they're placed in `.env` by mistake. `.env` and `.env.local` are git-ignored; only `.env.example` is committed.
 
 ---
 
 ## What was built from 1 Dec 2026 onwards
 
-Everything below was built for this hackathon. It's frontend and server-proxy work only: the Anchor program wasn't changed for these features, and no on-chain staking exists.
+Everything below was built for this hackathon. Features 1–7 are frontend and server-proxy work; feature 8 is the hardened V1 Anchor program. No on-chain staking exists.
 
 ### 1. CoinGecko Consumer Valuation suite
+
 - Live **USD and GBP** values for SOL, USDC, USDT, cbBTC, wETH and JitoSOL, with 24h change and CoinGecko's own price timestamp.
+
 - **Create Vault:** fiat equivalents under the deposit, the 0.15 SOL/yr subscription, the 0.5% emergency/recovery fee and the total due.
+
 - **My Vaults:** each vault balance in fiat, plus a combined **Total Protected** figure per vault card that adds the live CoinGecko value of the vault's SOL **and** every priced SPL token inside it (e.g. SOL + USDC), shown in the active currency with the other in brackets.
+
 - **Deposit Token:** the deposit dialog shows a live USD/GBP preview under the amount as you type (e.g. 50 USDC ≈ £39.20), from the same price feed.
+
 - **Private by design:** valuations are calculated in the browser for the connected wallet only. Wallet addresses and balances are never sent to the price service or stored in any database; the proxy only receives public coin IDs.
+
 - Prices are cached for 60 seconds on the client and on the server, and refresh only while the tab is visible.
 
 ### 2. GBP / USD toggle with locale auto-detection
+
 - A toggle in the header switches every fiat figure on the site.
+
 - The first visit picks **GBP** for UK browser locales (`en-GB`) or the `Europe/London` timezone, and **USD** otherwise. The user's choice is saved on their own device.
 
 ### 3. V2 Staking Preview: 1 / 3 / 5-Year Break-Even Estimator (Coming Soon)
+
 - A simulation card in Create Vault projecting the vault's value after 1, 3 or 5 years at a fixed **6.5% JitoSOL APY** (compounded yearly) minus the annual renewal fees, next to the same vault unstaked.
+
 - Highlights the **break-even deposit** where staking yield covers the subscription (0.15 SOL ÷ 6.5% ≈ **2.31 SOL**).
+
 - Shows the live JitoSOL/SOL rate from CoinGecko. It holds the SOL price constant and is clearly labelled as a preview: vault funds are **not** staked today.
 
 ### 4. 30-Day Market Sparklines
+
 - Each vault card shows a small SOL price sparkline for the last 30 days, with the % change, from CoinGecko's `market_chart` endpoint (USD series, down-sampled to ~60 points, cached for 30 minutes).
 
 ### 5. Atomic Multi-Asset Kill Switch (SOL + all SPL tokens, one signature)
+
 - When the user triggers the **Emergency Kill Switch** or a beneficiary runs **Claim Expired Vault**, the app finds every SPL token in the vault with a balance (USDC, USDT, etc.). It appends a `sweep_tokens` instruction for each one to the **same transaction**, straight after the SOL sweep.
+
 - The user signs **once** in Phantom or Solflare. SOL and every token move to the Safe or Backup wallet together, or nothing moves at all, so no token gets left behind by accident.
+
 - Missing token accounts for the destination and treasury are created inside the same transaction.
+
 - **Emergency safety first:** the whole transaction is simulated before the wallet is asked to sign. If any token would make it fail, or there are too many different tokens to fit in Solana's 1,232-byte transaction limit, the SOL is rescued on its own first. The user is told what's left, and the existing **Sweep** button on the vault card moves the remaining tokens.
+
 - Frontend only: no change to the Anchor program. It works because `sweep_tokens` is allowed as soon as the vault is marked swept, which happens earlier in the same transaction.
 
 ### 6. Timestamped Beneficiary Valuation & Tax Receipt
+
 - Opens automatically after an **Emergency Kill Switch** or an **expired-vault claim** confirms.
+
 - **Multi-asset:** lists every asset swept (SOL and each SPL token), with the amount swept, the 0.5% fee, the net amount received, and its **USD and GBP value**, plus a combined total. Amounts are read from the confirmed transaction, or clearly marked as estimated if the lookup fails.
+
 - Shows the transaction signature, the **UTC timestamp**, and the CoinGecko **spot price** for each asset, fetched fresh at execution. Tokens CoinGecko can't price are listed as "unpriced" and left out of the total.
+
 - **Reopen any time:** every swept vault card in My Vaults has a **View Valuation & Tax Receipt** button. It rebuilds the receipt from the vault's transaction history on Solana, so it also works for a beneficiary on another device. Tokens swept later with the fallback **Sweep** button are included, each linked to its own transaction.
   - On the browser that ran the sweep, the receipt reuses the exact spot prices captured at execution (saved only in that browser).
   - Anywhere else, it uses CoinGecko's historical price closest to the transaction's block time, and the receipt says so.
+
 - Links to the transaction on Solscan and to CoinGecko's historical SOL prices for probate and tax records.
+
 - **Copy to clipboard** or **Print / Save as PDF**. Only the receipt prints, on white paper and on a single page, with no blank trailing pages.
+
 - Labelled as an informational record, not tax advice. On devnet it notes that test tokens have no monetary value. Not stored by DeadBolt.
 
 ### 7. Security hardening for submission
+
 - CoinGecko Analyst key moved behind a server proxy (never in the bundle or the repo).
-- Solana RPC URL moved out of source code into `.env`; `.env` files git-ignored; `.env.example` added.
+
+- Private Helius RPC URL moved behind the `solana-rpc` Edge Function (stored as the `HELIUS_RPC_URL` secret), with automatic fallback to the public devnet RPC. `.env` files git-ignored; `.env.example` contains placeholders only.
+
+### 8. Hardened V1 program
+
+- **10 SOL per-vault cap**, enforced on-chain at creation and on every deposit (`DepositCapExceeded`).
+
+- **Close Vault (`close_vault`):** the owner can close a vault for a 0% fee, getting back the remaining balance plus the account's storage rent. This also makes a future V1 → V2 move free.
+
+- **Per-vault locked fees:** each vault stores its own annual fee and rescue fee at creation (`locked_annual_fee`, `locked_rescue_fee_bps`), so later config changes never affect existing vaults.
+
+- **Mandatory destination Test Ping:** before a vault can be created, the app sends 0.0001 SOL to the safe and backup wallets in one transaction so the user can confirm they control them.
+
+- **15% partner default:** referral partners earn 15% of the annual fee by default, paid on-chain in the same transaction. The admin can set custom partner tiers.
 
 ---
 
@@ -150,8 +201,11 @@ All requests go through `supabase/functions/coingecko` (the server proxy) with b
 | `GET /simple/price` (cache bypassed) | **Spot execution prices** for every asset on the Beneficiary Valuation & Tax Receipt, fetched the moment a sweep confirms | 10 s max server-side |
 | `GET /coins/{id}/market_chart/range?vs_currency=usd\|gbp&from=…&to=…` | **Historical price** nearest the sweep's block time, used when a receipt is reopened on a device that didn't capture the spot price | 24 h server-side (historical prices don't change) |
 
+
 - **Allow-list:** the proxy accepts only the six coin IDs above. Any other ID is rejected.
+
 - **Resilience:** if CoinGecko is briefly unreachable, the proxy serves its last good response instead of failing.
+
 - **Attribution:** "Price data provided by CoinGecko" links to [coingecko.com](https://www.coingecko.com) on Create Vault, My Vaults and every receipt.
 
 ---
@@ -160,13 +214,24 @@ All requests go through `supabase/functions/coingecko` (the server proxy) with b
 
 DeadBolt's core is an Anchor program (`contracts/programs/workspace/src/lib.rs`) deployed on devnet.
 
+
 - **Zero pooled risk:** each vault is its own PDA (seeds `["vault", owner, vault_id]`). Funds are never pooled with other users', so one vault can't be drained through another. SPL tokens sit in associated token accounts owned by that vault PDA.
+
 - **Non-custodial:** the program has **no admin withdrawal instruction**. The admin can only change fees, and those are capped on-chain: the rescue fee at 5% and the annual fee at 1 SOL.
+
 - **Fixed destinations:** the backup (beneficiary) wallet and the safe (panic) wallet are set when the vault is created, and no instruction can change them. Sweeps can only send funds to those two wallets, so a stolen owner key can't redirect a rescue.
+
 - **Emergency Kill Switch:** the owner **or** the safe wallet can sweep the whole vault (SOL and its SPL tokens) to the safe wallet in a **single transaction**, which Solana usually confirms in about a second.
-- **90-day inactivity recovery:** the owner checks in for free (gas only). If `last_check_in + timeout` passes, the beneficiary can claim the vault, and funds always go to the backup wallet. The timer defaults to 90 days and can be set from 1 day to 10 years.
+
+- **90-Day Claim:** the owner checks in for free (gas only). If `last_check_in + timeout` passes, the beneficiary can claim the vault, and funds always go to the backup wallet. The timer defaults to 90 days and can be set from 1 day to 10 years (plus a 1-minute test timer on devnet).
+
+- **Bounded exposure:** V1 caps each vault at **10 SOL** on-chain. The owner can **close a vault** (`close_vault`) for a 0% fee and reclaim its storage rent.
+
+- **Partner revenue share:** vaults created through a `?ref=` link pay the partner **15%** of the annual fee by default, directly on-chain.
+
 - **Safety guarantee:** an unpaid annual renewal never blocks the kill switch, a beneficiary claim or an owner withdrawal.
-- **Pricing on-chain:** 0.15 SOL/yr, with the rate locked per vault at creation, plus a 0.5% fee charged only when a rescue or claim actually runs. Deposits, check-ins, timer changes and withdrawals carry no DeadBolt fee.
+
+- **Pricing on-chain:** 0.15 SOL/yr, with both the annual fee and the rescue fee locked per vault at creation, plus a 0.5% fee charged only when a rescue or claim actually runs. Deposits, check-ins, timer changes and withdrawals carry no DeadBolt fee.
 
 ---
 
@@ -183,6 +248,7 @@ src/
              StakingEstimator.tsx, ValuationReceiptDialog.tsx, CoinGeckoAttribution.tsx
   lib/deadbolt.ts               Anchor SDK for the DeadBolt program
 supabase/functions/coingecko/   Server proxy that holds the CoinGecko Analyst key
+supabase/functions/solana-rpc/  Server proxy that holds the private Helius RPC URL
 contracts/                      Anchor program + tests
 ```
 
