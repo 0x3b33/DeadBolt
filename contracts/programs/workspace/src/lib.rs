@@ -10,17 +10,18 @@ pub const SECONDS_PER_YEAR: i64 = 365 * SECONDS_PER_DAY;
 pub const MIN_TIMEOUT: i64 = 60;
 pub const MAX_TIMEOUT: i64 = 3650 * SECONDS_PER_DAY;
 pub const RESCUE_FEE_BPS: u16 = 50;
-pub const DEFAULT_PARTNER_BPS: u16 = 2000;
+pub const DEFAULT_PARTNER_BPS: u16 = 1500;
 pub const MAX_RESCUE_FEE_BPS: u16 = 500;
 pub const BPS_DENOMINATOR: u128 = 10_000;
 pub const MAX_ANNUAL_FEE_LAMPORTS: u64 = 1_000_000_000; // 1.0 SOL
+pub const MAX_VAULT_DEPOSIT_LAMPORTS: u64 = 10_000_000_000; // 10 SOL
 
 #[program]
 pub mod workspace {
     use super::*;
 
     // annual_fee_lamports: u64, Annual vault subscription fee in lamports, 150000000 = 0.15 SOL
-    // partner_bps: u16, Partner share of annual fee in basis points (default 2000 = 20%), 2000 = 20%
+    // partner_bps: u16, Partner share of annual fee in basis points (default 1500 = 15%), 1500 = 15%
     pub fn initialize_config(
         ctx: Context<InitializeConfig>,
         annual_fee_lamports: u64,
@@ -130,6 +131,14 @@ pub mod workspace {
         let now = Clock::get()?.unix_timestamp;
 
         require!(
+            ctx.accounts.closed_marker.data_is_empty() && ctx.accounts.closed_marker.lamports() == 0,
+            ErrorCode::VaultIdRetired
+        );
+        require!(
+            initial_deposit_lamports <= MAX_VAULT_DEPOSIT_LAMPORTS,
+            ErrorCode::DepositCapExceeded
+        );
+        require!(
             (MIN_TIMEOUT..=MAX_TIMEOUT).contains(&timeout_seconds),
             ErrorCode::InvalidTimeout
         );
@@ -150,6 +159,7 @@ pub mod workspace {
         );
 
         let fee = config.annual_fee_lamports;
+        let rescue_bps = config.rescue_fee_bps;
         let bps = effective_partner_bps(config, &ctx.accounts.partner_tier.to_account_info())?;
         let (partner_share, treasury_share) = split_fee(fee, bps, partner_wallet.is_some())?;
 
@@ -194,6 +204,7 @@ pub mod workspace {
         vault.bump = ctx.bumps.vault;
         vault.config = config_key;
         vault.locked_annual_fee = fee;
+        vault.locked_rescue_fee_bps = rescue_bps;
 
         emit!(VaultCreated {
             vault: vault.key(),
@@ -214,6 +225,14 @@ pub mod workspace {
         let depositor_key = ctx.accounts.depositor.key();
         let is_owner = depositor_key == ctx.accounts.vault.owner;
         require!(amount > 0, ErrorCode::InvalidAmount);
+        let spendable_before = spendable_lamports(&ctx.accounts.vault.to_account_info())?;
+        require!(
+            spendable_before
+                .checked_add(amount)
+                .ok_or(ErrorCode::MathOverflow)?
+                <= MAX_VAULT_DEPOSIT_LAMPORTS,
+            ErrorCode::DepositCapExceeded
+        );
 
         system_transfer(
             &ctx.accounts.system_program,
@@ -267,7 +286,7 @@ pub mod workspace {
         let spendable = spendable_lamports(&vault_info)?;
         require!(amount <= spendable, ErrorCode::InsufficientVaultBalance);
 
-        move_lamports(&vault_info, &ctx.accounts.owner.to_account_info(), amount)?;
+        move_lamports(&vault_info, &ctx.accounts.safe_wallet.to_account_info(), amount)?;
 
         let vault = &mut ctx.accounts.vault;
         vault.last_check_in = now;
@@ -308,7 +327,7 @@ pub mod workspace {
     pub fn trigger_kill_switch(ctx: Context<TriggerKillSwitch>) -> Result<()> {
         let authority_key = ctx.accounts.authority.key();
         let safe_key = ctx.accounts.safe_wallet.key();
-        let fee_bps = ctx.accounts.config.rescue_fee_bps;
+        let fee_bps = ctx.accounts.vault.locked_rescue_fee_bps;
 
         let vault_info = ctx.accounts.vault.to_account_info();
         let spendable = spendable_lamports(&vault_info)?;
@@ -335,7 +354,7 @@ pub mod workspace {
     pub fn claim_expired_vault(ctx: Context<ClaimExpiredVault>) -> Result<()> {
         let caller_key = ctx.accounts.caller.key();
         let backup_key = ctx.accounts.backup_wallet.key();
-        let fee_bps = ctx.accounts.config.rescue_fee_bps;
+        let fee_bps = ctx.accounts.vault.locked_rescue_fee_bps;
         let now = Clock::get()?.unix_timestamp;
 
         let deadline = ctx
@@ -420,7 +439,7 @@ pub mod workspace {
                 TransferChecked {
                     from: ctx.accounts.vault_token_account.to_account_info(),
                     mint: ctx.accounts.mint.to_account_info(),
-                    to: ctx.accounts.owner_token_account.to_account_info(),
+                    to: ctx.accounts.safe_token_account.to_account_info(),
                     authority: ctx.accounts.vault.to_account_info(),
                 },
                 signer_seeds,
@@ -444,7 +463,7 @@ pub mod workspace {
     pub fn sweep_tokens(ctx: Context<SweepTokens>) -> Result<()> {
         let total = ctx.accounts.vault_token_account.amount;
         require!(total > 0, ErrorCode::InvalidAmount);
-        let fee = bps_of(total, ctx.accounts.config.rescue_fee_bps)?;
+        let fee = bps_of(total, ctx.accounts.vault.locked_rescue_fee_bps)?;
         let rest = total.checked_sub(fee).ok_or(ErrorCode::MathOverflow)?;
 
         let owner_key = ctx.accounts.vault.owner;
@@ -510,6 +529,50 @@ pub mod workspace {
             owner: vault.owner,
             new_timeout_seconds,
             timestamp: now,
+        });
+        Ok(())
+    }
+
+    pub fn close_vault<'info>(ctx: Context<'_, '_, 'info, 'info, CloseVault<'info>>) -> Result<()> {
+        let vault_key = ctx.accounts.vault.key();
+        let owner_key = ctx.accounts.vault.owner;
+        let id_bytes = ctx.accounts.vault.vault_id.to_le_bytes();
+        let bump_arr = [ctx.accounts.vault.bump];
+        let seeds: &[&[u8]] = &[b"vault", owner_key.as_ref(), &id_bytes, &bump_arr];
+        let signer_seeds: &[&[&[u8]]] = &[seeds];
+        let closed_count =
+            u8::try_from(ctx.remaining_accounts.len()).map_err(|_| error!(ErrorCode::MathOverflow))?;
+
+        for info in ctx.remaining_accounts.iter() {
+            require!(info.owner == &token::ID, ErrorCode::InvalidWallet);
+            let token_account = {
+                let data = info.try_borrow_data()?;
+                TokenAccount::try_deserialize(&mut &data[..])?
+            };
+            require!(token_account.owner == vault_key, ErrorCode::Unauthorized);
+            require!(token_account.amount == 0, ErrorCode::TokenAccountNotEmpty);
+            token::close_account(CpiContext::new_with_signer(
+                ctx.accounts.token_program.to_account_info(),
+                token::CloseAccount {
+                    account: info.clone(),
+                    destination: ctx.accounts.safe_wallet.to_account_info(),
+                    authority: ctx.accounts.vault.to_account_info(),
+                },
+                signer_seeds,
+            ))?;
+        }
+
+        let marker = &mut ctx.accounts.closed_marker;
+        marker.vault = vault_key;
+        marker.closed_at = Clock::get()?.unix_timestamp;
+        marker.bump = ctx.bumps.closed_marker;
+
+        let lamports_returned = ctx.accounts.vault.to_account_info().lamports();
+        emit!(VaultClosed {
+            vault: vault_key,
+            owner: owner_key,
+            lamports_returned,
+            token_accounts_closed: closed_count,
         });
         Ok(())
     }
@@ -729,6 +792,10 @@ pub struct CreateVault<'info> {
     /// CHECK: PDA derived from `partner`; read only if owned by this program.
     #[account(seeds = [b"partner", partner.key().as_ref()], bump)]
     pub partner_tier: UncheckedAccount<'info>,
+
+    /// CHECK: Tombstone PDA for this vault address; must not exist (vault_id was never closed).
+    #[account(seeds = [b"closed", vault.key().as_ref()], bump)]
+    pub closed_marker: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
@@ -786,6 +853,10 @@ pub struct OwnerWithdraw<'info> {
         constraint = vault.is_active @ ErrorCode::VaultInactive,
     )]
     pub vault: Box<Account<'info, Vault>>,
+
+    /// CHECK: Must equal vault.safe_wallet; only receives lamports.
+    #[account(mut, constraint = safe_wallet.key() == vault.safe_wallet @ ErrorCode::InvalidWallet)]
+    pub safe_wallet: UncheckedAccount<'info>,
 
     /// CHECK: Validated against config.platform_treasury; only receives lamports.
     #[account(mut, constraint = platform_treasury.key() == config.platform_treasury @ ErrorCode::InvalidFeeRecipient)]
@@ -944,6 +1015,10 @@ pub struct OwnerWithdrawToken<'info> {
     )]
     pub vault: Box<Account<'info, Vault>>,
 
+    /// CHECK: Must equal vault.safe_wallet; used only as the ATA authority of the payout account.
+    #[account(constraint = safe_wallet.key() == vault.safe_wallet @ ErrorCode::InvalidWallet)]
+    pub safe_wallet: UncheckedAccount<'info>,
+
     pub mint: Box<Account<'info, Mint>>,
 
     #[account(
@@ -957,9 +1032,9 @@ pub struct OwnerWithdrawToken<'info> {
         init_if_needed,
         payer = owner,
         associated_token::mint = mint,
-        associated_token::authority = owner,
+        associated_token::authority = safe_wallet,
     )]
-    pub owner_token_account: Box<Account<'info, TokenAccount>>,
+    pub safe_token_account: Box<Account<'info, TokenAccount>>,
 
     pub token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,
@@ -1032,6 +1107,49 @@ pub struct UpdateTimeout<'info> {
     pub vault: Box<Account<'info, Vault>>,
 }
 
+#[derive(Accounts)]
+pub struct CloseVault<'info> {
+    #[account(mut)]
+    pub owner: Signer<'info>,
+
+    #[account(
+        seeds = [b"config", config.authority.as_ref()],
+        bump = config.bump,
+    )]
+    pub config: Box<Account<'info, Config>>,
+
+    #[account(
+        mut,
+        seeds = [b"vault", vault.owner.as_ref(), &vault.vault_id.to_le_bytes()],
+        bump = vault.bump,
+        has_one = owner @ ErrorCode::Unauthorized,
+        has_one = config @ ErrorCode::Unauthorized,
+        close = safe_wallet,
+    )]
+    pub vault: Box<Account<'info, Vault>>,
+
+    /// CHECK: Must equal vault.safe_wallet; only receives lamports (vault rent and closed ATA rent).
+    #[account(mut, constraint = safe_wallet.key() == vault.safe_wallet @ ErrorCode::InvalidWallet)]
+    pub safe_wallet: UncheckedAccount<'info>,
+
+    #[account(init, payer = owner, space = 8 + ClosedVault::LEN, seeds = [b"closed", vault.key().as_ref()], bump)]
+    pub closed_marker: Box<Account<'info, ClosedVault>>,
+
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+#[account]
+pub struct ClosedVault {
+    pub vault: Pubkey,
+    pub closed_at: i64,
+    pub bump: u8,
+}
+
+impl ClosedVault {
+    pub const LEN: usize = 32 + 8 + 1;
+}
+
 #[account]
 pub struct Config {
     pub admin: Pubkey,
@@ -1065,10 +1183,12 @@ pub struct Vault {
     pub bump: u8,
     pub config: Pubkey,
     pub locked_annual_fee: u64,
+    pub locked_rescue_fee_bps: u16,
 }
 
 impl Vault {
-    pub const LEN: usize = 32 + 32 + 32 + 8 + (1 + 32) + 8 + 8 + 8 + 8 + 1 + (1 + 32) + 1 + 32 + 8;
+    pub const LEN: usize =
+        32 + 32 + 32 + 8 + (1 + 32) + 8 + 8 + 8 + 8 + 1 + (1 + 32) + 1 + 32 + 8 + 2;
 }
 
 #[account]
@@ -1173,6 +1293,14 @@ pub struct PartnerTierSet {
     pub admin: Pubkey,
 }
 
+#[event]
+pub struct VaultClosed {
+    pub vault: Pubkey,
+    pub owner: Pubkey,
+    pub lamports_returned: u64,
+    pub token_accounts_closed: u8,
+}
+
 #[error_code]
 pub enum ErrorCode {
     #[msg("Unauthorized access")]
@@ -1201,4 +1329,10 @@ pub enum ErrorCode {
     InvalidBps,
     #[msg("Annual fee exceeds the 1 SOL on-chain cap")]
     FeeTooHigh,
+    #[msg("Vault deposit cap exceeded: V1 vaults hold at most 10 SOL")]
+    DepositCapExceeded,
+    #[msg("Token account still holds tokens — withdraw them before closing")]
+    TokenAccountNotEmpty,
+    #[msg("This vault ID was closed and cannot be reused")]
+    VaultIdRetired,
 }
