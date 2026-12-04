@@ -61,7 +61,7 @@ const FAQS: { q: string; a: React.ReactNode }[] = [
         q: 'How does the 90-day check-in timer work?',
         a: (
             <>
-                Each vault has a countdown, 90 days by default. You can pick anything from 30 days to a year. A check-in,
+                Each vault has a countdown, 90 days by default. Pick a preset from 30 days to a year, or set any custom value from 1 day to 10 years. A check-in,
                 a deposit or a withdrawal from your owner wallet resets it. If the timer reaches zero, anyone can trigger
                 the release, but funds only ever go to the backup wallet you set.
             </>
