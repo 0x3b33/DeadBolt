@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AnchorProvider } from '@coral-xyz/anchor';
 import { useConnection, useWallet } from '@solana/wallet-adapter-react';
-import { PublicKey } from '@solana/web3.js';
+import { LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
 import { ToastAction } from '@/components/ui/toast';
 import { useToast } from '@/hooks/use-toast';
 import { DeadBoltSDK, type TokenHolding, type UpdateConfigParams } from '@/lib/deadbolt';
+import { closeVault as closeVaultTx, getVaultsForWalletTolerant, pingDestinations as pingDestinationsTx, type LockedVaultData, type PingResult } from '@/lib/vaultLifecycle';
 import { atomicSweep, type SweepTxData } from '@/lib/atomicSweep';
 import { explorerTx } from '@/lib/constants';
 import { friendlyError } from '@/lib/errors';
@@ -42,6 +43,10 @@ interface DeadBoltContextValue {
     depositToken: (vault: VaultView, source: TokenHolding, rawAmount: string) => Promise<boolean>;
     withdrawToken: (vault: VaultView, mint: string, rawAmount: string) => Promise<boolean>;
     sweepTokens: (vault: VaultView, mint: string) => Promise<boolean>;
+    /** Owner-only free exit: 100% SOL + storage rent to the vault's safe wallet, 0% protocol fee. */
+    closeVault: (vault: VaultView) => Promise<boolean>;
+    /** Destination test ping (0.0001 SOL each, or the rent minimum for brand-new wallets). Returns the result or null. */
+    pingDestinations: (addresses: string[]) => Promise<PingResult | null>;
     initializeConfig: (annualFeeSol: number, partnerBps: number) => Promise<boolean>;
     updateConfig: (params: UpdateConfigParams) => Promise<boolean>;
     /** Admin: custom commission for one partner (PartnerTier PDA). */
@@ -120,7 +125,10 @@ export const DeadBoltProvider = ({ children }: { children: ReactNode }) => {
         }
         setLoadingVaults(true);
         try {
-            const [vRes, bRes] = await Promise.all([sdk.getVaultsForWallet(publicKey), sdk.fetchSolBalance(publicKey)]);
+            const [vRes, bRes] = await Promise.all([
+                walletProvider ? getVaultsForWalletTolerant(walletProvider, publicKey) : sdk.getVaultsForWallet(publicKey),
+                sdk.fetchSolBalance(publicKey),
+            ]);
             if (bRes.success) setWalletBalance(bRes.data ?? 0);
             if (vRes.success) {
                 const me = publicKey.toBase58();
@@ -144,6 +152,9 @@ export const DeadBoltProvider = ({ children }: { children: ReactNode }) => {
                             isActive: a.isActive,
                             sweptTo: a.sweptTo ? a.sweptTo.toBase58() : null,
                             balanceLamports: spendableLamports,
+                            lockedAnnualFeeLamports: (a as LockedVaultData).lockedAnnualFee?.toNumber() ?? null,
+                            // 0 = vault written before the hardening upgrade (field didn't exist) → fall back to config.
+                            lockedRescueFeeBps: (a as LockedVaultData).lockedRescueFeeBps || null,
                             roles,
                         };
                     }),
@@ -154,7 +165,7 @@ export const DeadBoltProvider = ({ children }: { children: ReactNode }) => {
         } finally {
             setLoadingVaults(false);
         }
-    }, [sdk, publicKey, toast]);
+    }, [sdk, walletProvider, publicKey, toast]);
 
     useEffect(() => {
         refresh();
@@ -236,9 +247,26 @@ export const DeadBoltProvider = ({ children }: { children: ReactNode }) => {
                 amountSol: sol,
             }),
         withdraw: (v, sol) =>
-            run(`${v.address}:withdraw`, 'Withdrawal confirmed', () => sdk!.ownerWithdraw(new PublicKey(v.address), sol), undefined, {
-                action: 'withdraw',
-            }),
+            run(
+                `${v.address}:withdraw`,
+                'Withdrawal sent to your Safe Cold Wallet',
+                async () => {
+                    // Withdrawals always land in the immutable safe wallet. A never-used address can't
+                    // receive less than the rent-exempt minimum, so explain that before the wallet popup.
+                    const [safeInfo, rentMin] = await Promise.all([
+                        connection.getAccountInfo(new PublicKey(v.safeWallet), 'confirmed'),
+                        connection.getMinimumBalanceForRentExemption(0),
+                    ]);
+                    if (!safeInfo && sol * LAMPORTS_PER_SOL < rentMin)
+                        return {
+                            success: false,
+                            error: `Your Safe Cold Wallet has never been used, so it can't receive less than ${(rentMin / LAMPORTS_PER_SOL).toFixed(6)} SOL. Withdraw at least that much.`,
+                        };
+                    return sdk!.ownerWithdraw(new PublicKey(v.address), sol);
+                },
+                undefined,
+                { action: 'withdraw' },
+            ),
         checkIn: (v) =>
             run(`${v.address}:checkin`, 'Timer reset', () => sdk!.checkIn(new PublicKey(v.address)), undefined, { action: 'check_in' }),
         updateTimeout: (v, seconds) =>
@@ -276,8 +304,8 @@ export const DeadBoltProvider = ({ children }: { children: ReactNode }) => {
         withdrawToken: (v, mint, raw) =>
             run(
                 `${v.address}:twd:${mint}`,
-                'Token withdrawal confirmed',
-                () => sdk!.ownerWithdrawToken(new PublicKey(v.address), new PublicKey(mint), raw),
+                'Tokens sent to your Safe Cold Wallet',
+                () => sdk!.ownerWithdrawToken(new PublicKey(v.address), new PublicKey(mint), raw, new PublicKey(v.safeWallet)),
                 undefined,
                 { action: 'token_withdraw' },
             ),
@@ -289,6 +317,43 @@ export const DeadBoltProvider = ({ children }: { children: ReactNode }) => {
                 undefined,
                 { action: 'sweep_tokens' },
             ),
+        closeVault: (v) =>
+            run(
+                `${v.address}:close`,
+                'Vault closed — SOL and storage rent sent to your Safe Cold Wallet',
+                () => closeVaultTx(walletProvider!, sdk!, new PublicKey(v.address)),
+                "Couldn't close vault",
+                { action: 'close_vault' },
+            ),
+        pingDestinations: async (addresses) => {
+            if (!walletProvider) {
+                toast({ title: 'Connect your wallet first', variant: 'destructive' });
+                return null;
+            }
+            setPending('ping');
+            try {
+                const res = await pingDestinationsTx(walletProvider, addresses);
+                trackAction('test_ping', res.success, { error: res.error });
+                if (!res.success || !res.data) {
+                    toast({ title: 'Test ping failed', description: res.error, variant: 'destructive' });
+                    return null;
+                }
+                const sig = res.data.signature;
+                toast({
+                    title: 'Test ping confirmed',
+                    description: 'Open each wallet and check the tiny deposit arrived.',
+                    action: (
+                        <ToastAction altText="View on Solscan" onClick={() => window.open(explorerTx(sig), '_blank', 'noopener')}>
+                            View on Solscan
+                        </ToastAction>
+                    ),
+                });
+                refresh();
+                return res.data;
+            } finally {
+                setPending(null);
+            }
+        },
         initializeConfig: async (feeSol, bps) => {
             const ok = await run('admin:init', 'Protocol config initialized', () => sdk!.initializeConfig(feeSol, bps));
             if (ok) await refreshConfig();
