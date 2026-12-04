@@ -13,7 +13,7 @@ const PROGRAM_ERRORS: { name: string; text: string }[] = [
     { name: 'InvalidTimeout', text: 'The check-in timeout must be between 1 minute and 10 years.' },
     {
         name: 'InvalidWallet',
-        text: 'One of the wallet addresses is not allowed. Backup and safe wallets must be valid and different from the owner wallet.',
+        text: 'One of the wallet addresses is not allowed. Backup and safe wallets must be valid and different from the owner wallet, and withdrawals or closures can only go to the vault\'s Safe Cold Wallet.',
     },
     { name: 'InvalidPartner', text: "The referral partner address is invalid — it can't be your own wallet." },
     { name: 'InsufficientVaultBalance', text: "The vault doesn't hold enough to cover that amount." },
@@ -24,6 +24,13 @@ const PROGRAM_ERRORS: { name: string; text: string }[] = [
         text: 'The protocol fee wallet changed since this page loaded. Refresh and try again.',
     },
     { name: 'InvalidBps', text: 'Percentages must be between 0% and 100%.' },
+    { name: 'FeeTooHigh', text: 'The annual fee exceeds the 1 SOL on-chain cap.' },
+    {
+        name: 'DepositCapExceeded',
+        text: 'DeadBolt V1 vaults hold at most 10 SOL. Lower the amount, or split funds across another vault.',
+    },
+    { name: 'TokenAccountNotEmpty', text: 'This vault still holds SPL tokens. Withdraw them before closing the vault.' },
+    { name: 'VaultIdRetired', text: 'This vault ID was closed before and can never be reused. Try creating the vault again.' },
 ];
 
 const BASE_CODE = 6000;
