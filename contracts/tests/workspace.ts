@@ -66,6 +66,12 @@ describe("deadbolt vault", () => {
     return res;
   }
 
+  async function expectAnyFailure(ix: any, payer: Signer) {
+    const tx = await buildTx([ix], payer);
+    const res = svm.simulateTransaction(tx as any);
+    expect(res).to.be.instanceOf(FailedTransactionMetadata);
+  }
+
   async function expectFailure(ix: any, payer: Signer, includes: string) {
     const tx = await buildTx([ix], payer);
     const res = svm.simulateTransaction(tx as any);
@@ -138,6 +144,14 @@ describe("deadbolt vault", () => {
     return pda;
   }
 
+  async function closedFor(vault: Address): Promise<Address> {
+    const [pda] = await getProgramDerivedAddress({
+      programAddress,
+      seeds: [new TextEncoder().encode("closed"), addressCodec.encode(vault)],
+    });
+    return pda;
+  }
+
   async function ataFor(owner: Address, mint: Address): Promise<Address> {
     const [pda] = await getProgramDerivedAddress({
       programAddress: ATA_PROGRAM,
@@ -180,6 +194,7 @@ describe("deadbolt vault", () => {
   ) {
     const partnerAcc = partnerAccount ?? partnerWallet ?? admin.address;
     const tier = await tierFor(partnerAcc);
+    const closedMarker = await closedFor(vault);
     return {
       programAddress,
       accounts: [
@@ -190,6 +205,7 @@ describe("deadbolt vault", () => {
         w(partnerAcc),
         r(SYSTEM_PROGRAM),
         r(tier),
+        r(closedMarker),
       ],
       data: coder.instruction.encode("create_vault", {
         vault_id: new BN(id),
@@ -230,6 +246,62 @@ describe("deadbolt vault", () => {
 
   function feeAccounts(v: VaultSetup) {
     return [w(admin.address), w(v.partnerKey ?? admin.address)];
+  }
+
+  const VAULT_SPACE = 8 + 246;
+  const CAP = 10n * SOL;
+
+  function vaultRent(): bigint {
+    return BigInt(svm.minimumBalanceForRentExemption(BigInt(VAULT_SPACE)));
+  }
+
+  function markerRent(): bigint {
+    return BigInt(svm.minimumBalanceForRentExemption(BigInt(8 + 41)));
+  }
+
+  function isClosed(a: Address): boolean {
+    const acc = svm.getAccount(a) as any;
+    return !acc || ("exists" in acc && !acc.exists) || BigInt(acc.lamports ?? 0) === 0n;
+  }
+
+  async function closeVaultIx(signer: Signer, v: VaultSetup, extra: Address[] = [], safeOverride?: Address) {
+    const closedMarker = await closedFor(v.vault);
+    return {
+      programAddress,
+      accounts: [
+        ws(signer),
+        r(configPDA),
+        w(v.vault),
+        w(safeOverride ?? v.safe.address),
+        w(closedMarker),
+        r(TOKEN_PROGRAM),
+        r(SYSTEM_PROGRAM),
+        ...extra.map(w),
+      ],
+      data: coder.instruction.encode("close_vault", {}),
+    };
+  }
+
+  function killSwitchIx(signer: Signer, v: VaultSetup) {
+    return {
+      programAddress,
+      accounts: [ws(signer), r(configPDA), w(v.vault), w(v.safe.address), w(admin.address)],
+      data: coder.instruction.encode("trigger_kill_switch", {}),
+    };
+  }
+
+  function updateFeesIx(signer: Signer, fee: bigint | null, rescueBps: number | null) {
+    return {
+      programAddress,
+      accounts: [w(configPDA), rs(signer)],
+      data: coder.instruction.encode("update_config", {
+        new_treasury: null,
+        annual_fee_lamports: fee === null ? null : new BN(fee.toString()),
+        partner_bps: null,
+        new_admin: null,
+        rescue_fee_bps: rescueBps,
+      }),
+    };
   }
 
   before(async () => {
@@ -512,6 +584,23 @@ describe("deadbolt vault", () => {
       );
     });
 
+    it("accepts an initial deposit of exactly 10 SOL", async () => {
+      const v = await setupVault({ deposit: CAP });
+      expect(bal(v.vault) - vaultRent()).to.equal(CAP);
+    });
+
+    it("rejects an initial deposit of 10 SOL + 1 lamport", async () => {
+      const owner = await funded();
+      const b = await generateKeyPairSigner();
+      const s = await generateKeyPairSigner();
+      const vault = await vaultFor(owner.address, 7771);
+      await expectFailure(
+        await createVaultIx(owner, vault, 7771, b.address, s.address, null, DAY, CAP + 1n),
+        owner,
+        "DepositCapExceeded"
+      );
+    });
+
     it("rejects mismatched partner account", async () => {
       const owner = await funded();
       const b = await generateKeyPairSigner();
@@ -533,9 +622,17 @@ describe("deadbolt vault", () => {
       data: coder.instruction.encode("deposit", { amount: new BN(amount.toString()) }),
     });
 
-    const withdrawIx = (signer: Signer, v: VaultSetup, amount: bigint) => ({
+    const withdrawIx = (signer: Signer, v: VaultSetup, amount: bigint, safeOverride?: Address) => ({
       programAddress,
-      accounts: [ws(signer), r(configPDA), w(v.vault), ...feeAccounts(v), r(SYSTEM_PROGRAM), r(v.tier)],
+      accounts: [
+        ws(signer),
+        r(configPDA),
+        w(v.vault),
+        w(safeOverride ?? v.safe.address),
+        ...feeAccounts(v),
+        r(SYSTEM_PROGRAM),
+        r(v.tier),
+      ],
       data: coder.instruction.encode("owner_withdraw", { amount: new BN(amount.toString()) }),
     });
 
@@ -553,16 +650,43 @@ describe("deadbolt vault", () => {
       expect(bal(v.vault) - before).to.equal(SOL);
     });
 
+    it("enforces the 10 SOL per-vault cap on deposit", async () => {
+      const v = await setupVault({ deposit: 9n * SOL });
+      const stranger = await funded(5n);
+      await expectFailure(depositIx(stranger, v, SOL + 1n), stranger, "DepositCapExceeded");
+      await expectFailure(depositIx(v.owner, v, SOL + 1n), v.owner, "DepositCapExceeded");
+      await sendIx(depositIx(stranger, v, SOL), stranger);
+      expect(bal(v.vault) - vaultRent()).to.equal(CAP);
+      await expectFailure(depositIx(stranger, v, 1n), stranger, "DepositCapExceeded");
+    });
+
     it("rejects zero deposit", async () => {
       const v = await setupVault({ deposit: 0n });
       await expectFailure(depositIx(v.owner, v, 0n), v.owner, "InvalidAmount");
     });
 
-    it("owner can withdraw spendable SOL", async () => {
+    it("owner withdraw pays out only to the safe wallet with zero fee", async () => {
       const v = await setupVault({ deposit: 3n * SOL });
       const before = bal(v.vault);
+      const sBefore = bal(v.safe.address);
+      const oBefore = bal(v.owner.address);
+      const tBefore = bal(admin.address);
       await sendIx(withdrawIx(v.owner, v, SOL), v.owner);
       expect(before - bal(v.vault)).to.equal(SOL);
+      expect(bal(v.safe.address) - sBefore).to.equal(SOL);
+      expect(oBefore - bal(v.owner.address)).to.equal(5000n);
+      expect(bal(admin.address)).to.equal(tBefore);
+    });
+
+    it("owner withdraw rejects the owner wallet as safe_wallet", async () => {
+      const v = await setupVault({ deposit: 2n * SOL });
+      await expectFailure(withdrawIx(v.owner, v, SOL, v.owner.address), v.owner, "InvalidWallet");
+    });
+
+    it("owner withdraw rejects a third-party address as safe_wallet", async () => {
+      const v = await setupVault({ deposit: 2n * SOL });
+      const attacker = await generateKeyPairSigner();
+      await expectFailure(withdrawIx(v.owner, v, SOL, attacker.address), v.owner, "InvalidWallet");
     });
 
     it("rejects over-withdrawal", async () => {
@@ -618,7 +742,7 @@ describe("deadbolt vault", () => {
 
     it("safe wallet triggers kill switch, 99.5% to safe wallet", async () => {
       const v = await setupVault({ deposit: 10n * SOL });
-      const rent = BigInt(svm.minimumBalanceForRentExemption(BigInt(8 + 244)));
+      const rent = BigInt(svm.minimumBalanceForRentExemption(BigInt(8 + 246)));
       const spendable = bal(v.vault) - rent;
       const fee = (spendable * 50n) / 10000n;
       const tBefore = bal(admin.address);
@@ -664,7 +788,7 @@ describe("deadbolt vault", () => {
       const v = await setupVault({ deposit: 4n * SOL, timeout: 2 * DAY });
       advance(2 * DAY + 10);
       const caller = await funded(1n);
-      const rent = BigInt(svm.minimumBalanceForRentExemption(BigInt(8 + 244)));
+      const rent = BigInt(svm.minimumBalanceForRentExemption(BigInt(8 + 246)));
       const spendable = bal(v.vault) - rent;
       const fee = (spendable * 50n) / 10000n;
       const bBefore = bal(v.backup.address);
@@ -758,24 +882,60 @@ describe("deadbolt vault", () => {
       const vaultAta = await ataFor(v.vault, mint.address);
       expect(tokenAmount(vaultAta)).to.equal(400_000n);
 
-      const withdrawIx = {
+      const safeAta = await ataFor(v.safe.address, mint.address);
+      await sendIx(await withdrawTokenIx(v, 100_000n), v.owner);
+      expect(tokenAmount(vaultAta)).to.equal(300_000n);
+      expect(tokenAmount(safeAta)).to.equal(100_000n);
+      expect(tokenAmount(ownerAta)).to.equal(600_000n);
+    });
+
+    it("owner_withdraw_token rejects a payout ATA for a random wallet", async () => {
+      const v = await setupVault({ deposit: 0n });
+      const ownerAta = await fundTokens(v.owner, 10_000n);
+      await sendIx(await depositTokenIx(v.owner, ownerAta, v, 10_000n), v.owner);
+      const rando = await generateKeyPairSigner();
+      const randoAta = await ataFor(rando.address, mint.address);
+      const ownerOwnAta = await ataFor(v.owner.address, mint.address);
+
+      await expectFailure(
+        await withdrawTokenIx(v, 1_000n, rando.address, randoAta),
+        v.owner,
+        "InvalidWallet"
+      );
+      await expectFailure(
+        await withdrawTokenIx(v, 1_000n, v.owner.address, ownerOwnAta),
+        v.owner,
+        "InvalidWallet"
+      );
+      await expectAnyFailure(await withdrawTokenIx(v, 1_000n, undefined, randoAta), v.owner);
+      await expectAnyFailure(await withdrawTokenIx(v, 1_000n, undefined, ownerOwnAta), v.owner);
+      expect(tokenAmount(await ataFor(v.vault, mint.address))).to.equal(10_000n);
+    });
+
+    async function withdrawTokenIx(
+      v: VaultSetup,
+      amount: bigint,
+      safeOverride?: Address,
+      safeAtaOverride?: Address
+    ) {
+      const vaultAta = await ataFor(v.vault, mint.address);
+      const safeAta = safeAtaOverride ?? (await ataFor(v.safe.address, mint.address));
+      return {
         programAddress,
         accounts: [
           ws(v.owner),
           w(v.vault),
+          r(safeOverride ?? v.safe.address),
           r(mint.address),
           w(vaultAta),
-          w(ownerAta),
+          w(safeAta),
           r(TOKEN_PROGRAM),
           r(ATA_PROGRAM),
           r(SYSTEM_PROGRAM),
         ],
-        data: coder.instruction.encode("owner_withdraw_token", { amount: new BN(100_000) }),
+        data: coder.instruction.encode("owner_withdraw_token", { amount: new BN(amount.toString()) }),
       };
-      await sendIx(withdrawIx, v.owner);
-      expect(tokenAmount(vaultAta)).to.equal(300_000n);
-      expect(tokenAmount(ownerAta)).to.equal(700_000n);
-    });
+    }
 
     it("sweeps tokens to safe wallet after kill switch", async () => {
       const v = await setupVault({ deposit: SOL });
@@ -822,6 +982,101 @@ describe("deadbolt vault", () => {
       expect(tokenAmount(vaultAta)).to.equal(0n);
       expect(tokenAmount(safeAta)).to.equal(995_000n);
       expect(tokenAmount(treasuryAta) - tBefore).to.equal(5_000n);
+    });
+
+    it("close_vault closes an empty vault ATA and rejects a non-empty one", async () => {
+      const v = await setupVault({ deposit: SOL });
+      const ownerAta = await fundTokens(v.owner, 1_000n);
+      await sendIx(await depositTokenIx(v.owner, ownerAta, v, 1_000n), v.owner);
+      const vaultAta = await ataFor(v.vault, mint.address);
+
+      await expectFailure(await closeVaultIx(v.owner, v, [vaultAta]), v.owner, "TokenAccountNotEmpty");
+
+      await sendIx(await withdrawTokenIx(v, 1_000n), v.owner);
+      expect(tokenAmount(vaultAta)).to.equal(0n);
+      expect(tokenAmount(await ataFor(v.safe.address, mint.address))).to.equal(1_000n);
+
+      const ataRent = bal(vaultAta);
+      const vaultBal = bal(v.vault);
+      const oBefore = bal(v.owner.address);
+      const sBefore = bal(v.safe.address);
+      await sendIx(await closeVaultIx(v.owner, v, [vaultAta]), v.owner);
+      expect(isClosed(vaultAta)).to.equal(true);
+      expect(isClosed(v.vault)).to.equal(true);
+      expect(bal(v.safe.address) - sBefore).to.equal(vaultBal + ataRent);
+      expect(oBefore - bal(v.owner.address)).to.equal(5000n + markerRent());
+    });
+  });
+
+  describe("close_vault", () => {
+    it("owner closes vault and safe wallet receives 100% of lamports with zero fee", async () => {
+      const v = await setupVault({ deposit: 3n * SOL });
+      const vaultBal = bal(v.vault);
+      const oBefore = bal(v.owner.address);
+      const sBefore = bal(v.safe.address);
+      const tBefore = bal(admin.address);
+      await sendIx(await closeVaultIx(v.owner, v), v.owner);
+      expect(bal(v.safe.address) - sBefore).to.equal(vaultBal);
+      expect(oBefore - bal(v.owner.address)).to.equal(5000n + markerRent());
+      expect(bal(admin.address)).to.equal(tBefore);
+      expect(isClosed(v.vault)).to.equal(true);
+    });
+
+    it("rejects close_vault with the owner wallet as safe_wallet", async () => {
+      const v = await setupVault({ deposit: SOL });
+      await expectFailure(await closeVaultIx(v.owner, v, [], v.owner.address), v.owner, "InvalidWallet");
+    });
+
+    it("rejects close_vault with a third-party safe_wallet", async () => {
+      const v = await setupVault({ deposit: SOL });
+      const attacker = await generateKeyPairSigner();
+      await expectFailure(await closeVaultIx(v.owner, v, [], attacker.address), v.owner, "InvalidWallet");
+    });
+
+    it("rejects close_vault by non-owner", async () => {
+      const v = await setupVault({ deposit: SOL });
+      const stranger = await funded(1n);
+      await expectFailure(await closeVaultIx(stranger, v), stranger, "Unauthorized");
+    });
+
+    it("closes a swept vault and returns the rent", async () => {
+      const v = await setupVault({ deposit: SOL });
+      await sendIx(killSwitchIx(v.owner, v), v.owner);
+      const rent = vaultRent();
+      expect(bal(v.vault)).to.equal(rent);
+      const sBefore = bal(v.safe.address);
+      await sendIx(await closeVaultIx(v.owner, v), v.owner);
+      expect(bal(v.safe.address) - sBefore).to.equal(rent);
+      expect(isClosed(v.vault)).to.equal(true);
+    });
+
+    it("writes a tombstone marker on close", async () => {
+      const v = await setupVault({ deposit: SOL });
+      await sendIx(await closeVaultIx(v.owner, v), v.owner);
+      const marker = fetchAccount("ClosedVault", await closedFor(v.vault));
+      expect(toAddressString(marker.vault)).to.equal(v.vault);
+      expect(marker.closed_at.toNumber()).to.equal(now());
+    });
+
+    it("rejects create_vault reusing a closed vault id with VaultIdRetired", async () => {
+      const v = await setupVault({ deposit: SOL });
+      await sendIx(await closeVaultIx(v.owner, v), v.owner);
+      expect(isClosed(v.vault)).to.equal(true);
+      await expectFailure(
+        await createVaultIx(v.owner, v.vault, v.id, v.backup.address, v.safe.address, null, DAY, 0n),
+        v.owner,
+        "VaultIdRetired"
+      );
+    });
+
+    it("rejects create_vault with a wrong closed_marker PDA", async () => {
+      const owner = await funded();
+      const b = await generateKeyPairSigner();
+      const s = await generateKeyPairSigner();
+      const vault = await vaultFor(owner.address, 8881);
+      const ix = await createVaultIx(owner, vault, 8881, b.address, s.address, null, DAY, 0n);
+      ix.accounts[7] = r(await closedFor(await vaultFor(owner.address, 8882)));
+      await expectFailure(ix, owner, "ConstraintSeeds");
     });
   });
 
@@ -912,7 +1167,40 @@ describe("deadbolt vault", () => {
       const v = await setupVault({ deposit: SOL });
       const vault = fetchAccount("Vault", v.vault);
       expect(vault.locked_annual_fee.toString()).to.equal(ANNUAL_FEE.toString());
-      expect((svm.getAccount(v.vault) as any).data.length).to.equal(8 + 244);
+      expect((svm.getAccount(v.vault) as any).data.length).to.equal(8 + 246);
+    });
+
+    it("locks annual fee and rescue fee per vault across config changes", async () => {
+      const a = await setupVault({ deposit: 2n * SOL });
+      const va = fetchAccount("Vault", a.vault);
+      const cfg0 = fetchAccount("Config", configPDA);
+      expect(va.locked_annual_fee.toString()).to.equal("150000000");
+      expect(Number(va.locked_rescue_fee_bps)).to.equal(Number(cfg0.rescue_fee_bps));
+      expect(Number(va.locked_rescue_fee_bps)).to.equal(50);
+
+      await sendIx(updateFeesIx(admin, 300_000_000n, 200), admin);
+      try {
+        advance(366 * DAY);
+        const vBefore = bal(a.vault);
+        await sendIx(checkInIx(a), a.owner);
+        expect(vBefore - bal(a.vault)).to.equal(ANNUAL_FEE);
+
+        const spendable = bal(a.vault) - vaultRent();
+        const fee = (spendable * 50n) / 10000n;
+        const tBefore = bal(admin.address);
+        await sendIx(killSwitchIx(a.owner, a), a.owner);
+        expect(bal(admin.address) - tBefore).to.equal(fee);
+
+        const b = await setupVault({ deposit: SOL });
+        const vb = fetchAccount("Vault", b.vault);
+        expect(vb.locked_annual_fee.toString()).to.equal("300000000");
+        expect(Number(vb.locked_rescue_fee_bps)).to.equal(200);
+      } finally {
+        await sendIx(updateFeesIx(admin, ANNUAL_FEE, 50), admin);
+      }
+      const cfg = fetchAccount("Config", configPDA);
+      expect(cfg.annual_fee_lamports.toString()).to.equal(ANNUAL_FEE.toString());
+      expect(Number(cfg.rescue_fee_bps)).to.equal(50);
     });
 
     it("grandfathers existing vaults at their locked fee after a fee increase", async () => {
