@@ -280,6 +280,119 @@ export type Workspace = {
       ]
     },
     {
+      "name": "closeVault",
+      "discriminator": [
+        141,
+        103,
+        17,
+        126,
+        72,
+        75,
+        29,
+        29
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.authority",
+                "account": "config"
+              }
+            ]
+          },
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.owner",
+                "account": "vault"
+              },
+              {
+                "kind": "account",
+                "path": "vault.vault_id",
+                "account": "vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "safeWallet",
+          "writable": true
+        },
+        {
+          "name": "closedMarker",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  111,
+                  115,
+                  101,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "createVault",
       "discriminator": [
         29,
@@ -377,6 +490,28 @@ export type Workspace = {
               {
                 "kind": "account",
                 "path": "partner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "closedMarker",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  111,
+                  115,
+                  101,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
               }
             ]
           }
@@ -822,6 +957,10 @@ export type Workspace = {
           }
         },
         {
+          "name": "safeWallet",
+          "writable": true
+        },
+        {
           "name": "platformTreasury",
           "writable": true
         },
@@ -912,6 +1051,9 @@ export type Workspace = {
               }
             ]
           }
+        },
+        {
+          "name": "safeWallet"
         },
         {
           "name": "mint"
@@ -1007,13 +1149,13 @@ export type Workspace = {
           }
         },
         {
-          "name": "ownerTokenAccount",
+          "name": "safeTokenAccount",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "account",
-                "path": "owner"
+                "path": "safeWallet"
               },
               {
                 "kind": "const",
@@ -1624,6 +1766,19 @@ export type Workspace = {
   ],
   "accounts": [
     {
+      "name": "closedVault",
+      "discriminator": [
+        38,
+        10,
+        86,
+        97,
+        244,
+        99,
+        157,
+        85
+      ]
+    },
+    {
       "name": "config",
       "discriminator": [
         155,
@@ -1769,6 +1924,19 @@ export type Workspace = {
       ]
     },
     {
+      "name": "vaultClosed",
+      "discriminator": [
+        238,
+        129,
+        38,
+        228,
+        227,
+        118,
+        249,
+        215
+      ]
+    },
+    {
       "name": "vaultCreated",
       "discriminator": [
         117,
@@ -1860,6 +2028,21 @@ export type Workspace = {
       "code": 6012,
       "name": "feeTooHigh",
       "msg": "Annual fee exceeds the 1 SOL on-chain cap"
+    },
+    {
+      "code": 6013,
+      "name": "depositCapExceeded",
+      "msg": "Vault deposit cap exceeded: V1 vaults hold at most 10 SOL"
+    },
+    {
+      "code": 6014,
+      "name": "tokenAccountNotEmpty",
+      "msg": "Token account still holds tokens — withdraw them before closing"
+    },
+    {
+      "code": 6015,
+      "name": "vaultIdRetired",
+      "msg": "This vault ID was closed and cannot be reused"
     }
   ],
   "types": [
@@ -1879,6 +2062,26 @@ export type Workspace = {
           {
             "name": "timestamp",
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "closedVault",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "closedAt",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
           }
         ]
       }
@@ -2177,6 +2380,10 @@ export type Workspace = {
           {
             "name": "lockedAnnualFee",
             "type": "u64"
+          },
+          {
+            "name": "lockedRescueFeeBps",
+            "type": "u16"
           }
         ]
       }
@@ -2205,6 +2412,30 @@ export type Workspace = {
           {
             "name": "fee",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "vaultClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "lamportsReturned",
+            "type": "u64"
+          },
+          {
+            "name": "tokenAccountsClosed",
+            "type": "u8"
           }
         ]
       }
