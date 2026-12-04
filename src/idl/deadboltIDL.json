@@ -274,6 +274,119 @@
       ]
     },
     {
+      "name": "close_vault",
+      "discriminator": [
+        141,
+        103,
+        17,
+        126,
+        72,
+        75,
+        29,
+        29
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.authority",
+                "account": "Config"
+              }
+            ]
+          },
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault.owner",
+                "account": "Vault"
+              },
+              {
+                "kind": "account",
+                "path": "vault.vault_id",
+                "account": "Vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "safe_wallet",
+          "writable": true
+        },
+        {
+          "name": "closed_marker",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  111,
+                  115,
+                  101,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "create_vault",
       "discriminator": [
         29,
@@ -371,6 +484,28 @@
               {
                 "kind": "account",
                 "path": "partner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "closed_marker",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  108,
+                  111,
+                  115,
+                  101,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "vault"
               }
             ]
           }
@@ -816,6 +951,10 @@
           }
         },
         {
+          "name": "safe_wallet",
+          "writable": true
+        },
+        {
           "name": "platform_treasury",
           "writable": true
         },
@@ -906,6 +1045,9 @@
               }
             ]
           }
+        },
+        {
+          "name": "safe_wallet"
         },
         {
           "name": "mint"
@@ -1001,13 +1143,13 @@
           }
         },
         {
-          "name": "owner_token_account",
+          "name": "safe_token_account",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "account",
-                "path": "owner"
+                "path": "safe_wallet"
               },
               {
                 "kind": "const",
@@ -1618,6 +1760,19 @@
   ],
   "accounts": [
     {
+      "name": "ClosedVault",
+      "discriminator": [
+        38,
+        10,
+        86,
+        97,
+        244,
+        99,
+        157,
+        85
+      ]
+    },
+    {
       "name": "Config",
       "discriminator": [
         155,
@@ -1763,6 +1918,19 @@
       ]
     },
     {
+      "name": "VaultClosed",
+      "discriminator": [
+        238,
+        129,
+        38,
+        228,
+        227,
+        118,
+        249,
+        215
+      ]
+    },
+    {
       "name": "VaultCreated",
       "discriminator": [
         117,
@@ -1849,6 +2017,26 @@
       "code": 6011,
       "name": "InvalidBps",
       "msg": "Invalid basis points"
+    },
+    {
+      "code": 6012,
+      "name": "FeeTooHigh",
+      "msg": "Annual fee exceeds the 1 SOL on-chain cap"
+    },
+    {
+      "code": 6013,
+      "name": "DepositCapExceeded",
+      "msg": "Vault deposit cap exceeded: V1 vaults hold at most 10 SOL"
+    },
+    {
+      "code": 6014,
+      "name": "TokenAccountNotEmpty",
+      "msg": "Token account still holds tokens — withdraw them before closing"
+    },
+    {
+      "code": 6015,
+      "name": "VaultIdRetired",
+      "msg": "This vault ID was closed and cannot be reused"
     }
   ],
   "types": [
@@ -1868,6 +2056,26 @@
           {
             "name": "timestamp",
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ClosedVault",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "closed_at",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
           }
         ]
       }
@@ -1907,10 +2115,6 @@
           },
           {
             "name": "is_active",
-            "type": "bool"
-          },
-          {
-            "name": "is_paused",
             "type": "bool"
           },
           {
@@ -2166,6 +2370,14 @@
           {
             "name": "config",
             "type": "pubkey"
+          },
+          {
+            "name": "locked_annual_fee",
+            "type": "u64"
+          },
+          {
+            "name": "locked_rescue_fee_bps",
+            "type": "u16"
           }
         ]
       }
@@ -2194,6 +2406,30 @@
           {
             "name": "fee",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "VaultClosed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "lamports_returned",
+            "type": "u64"
+          },
+          {
+            "name": "token_accounts_closed",
+            "type": "u8"
           }
         ]
       }
