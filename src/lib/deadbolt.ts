@@ -17,6 +17,7 @@ import {
 import IDL from '../idl/deadboltIDL.json';
 import { configAddress, programId as PROGRAM_ID } from './configAddress';
 import { friendlyError } from './errors';
+import { fetchAllVaults, fetchVault } from './vaultDecode';
 
 const METADATA_PROGRAM_ID = new PublicKey('metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s');
 
@@ -132,7 +133,7 @@ export interface PartnerTierData {
 /** Hard on-chain cap for the rescue fee (MAX_RESCUE_FEE_BPS in lib.rs). */
 export const MAX_RESCUE_FEE_BPS = 500;
 /** Default partner share for new configs (DEFAULT_PARTNER_BPS in lib.rs). */
-export const DEFAULT_PARTNER_BPS = 2000;
+export const DEFAULT_PARTNER_BPS = 1500;
 
 export interface ActivityEntry {
     /** Unique row key (signature + index). */
@@ -319,7 +320,7 @@ export class DeadBoltSDK {
     }
 
     private async loadVault(vault: PublicKey): Promise<VaultData> {
-        return (await this.program.account.vault.fetch(vault)) as unknown as VaultData;
+        return fetchVault<VaultData>(this.program, vault);
     }
 
     /** Partner account to pass for fee routing: vault partner or treasury fallback. */
@@ -394,10 +395,7 @@ export class DeadBoltSDK {
         try {
             if (!(await this.testConnection())) return { success: false, error: 'Network unavailable' };
             const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 20000));
-            const all = (await Promise.race([this.program.account.vault.all(), timeout])) as {
-                publicKey: PublicKey;
-                account: unknown;
-            }[];
+            const all = await Promise.race([fetchAllVaults<VaultData>(this.program), timeout]);
             const list = all
                 .map((r) => ({ publicKey: r.publicKey, account: r.account as VaultData }))
                 .filter((r) => r.account.config.equals(this.configAddress));
@@ -776,6 +774,7 @@ export class DeadBoltSDK {
                     partner: partner ?? cfg.data.platformTreasury,
                     systemProgram: SystemProgram.programId,
                     partnerTier: this.derivePartnerTier(partner ?? cfg.data.platformTreasury),
+                    closedMarker: this.getPDA(['closed', vault])[0],
                 });
             const signature = await this.send(builder);
             return { success: true, data: { signature, vault: vault.toBase58() } };
@@ -816,7 +815,7 @@ export class DeadBoltSDK {
             const [vault, cfg] = await Promise.all([this.loadVault(vaultAddress), this.getConfig()]);
             if (!cfg.success || !cfg.data) return { success: false, error: cfg.error };
             if (!vault.owner.equals(owner)) return { success: false, error: 'Only the vault owner can withdraw' };
-            const builder = this.program.methods.ownerWithdraw(this.solToLamports(sol)).accountsPartial({
+            const builder = this.program.methods.ownerWithdraw(this.solToLamports(sol)).accountsPartial({ safeWallet: vault.safeWallet,
                 partnerTier: this.derivePartnerTier(this.partnerFor(vault, cfg.data)),
                 owner,
                 config: this.configAddress,
@@ -924,7 +923,7 @@ export class DeadBoltSDK {
         }
     }
 
-    async ownerWithdrawToken(vaultAddress: PublicKey, mint: PublicKey, rawAmount: number | string): Promise<TxResult> {
+    async ownerWithdrawToken(vaultAddress: PublicKey, mint: PublicKey, rawAmount: number | string, safe: PublicKey): Promise<TxResult> {
         const owner = this.provider.publicKey;
         if (!owner) return { success: false, error: 'Wallet not connected' };
         try {
@@ -935,7 +934,7 @@ export class DeadBoltSDK {
                 vault: vaultAddress,
                 mint,
                 vaultTokenAccount: getAssociatedTokenAddressSync(mint, vaultAddress, true),
-                ownerTokenAccount: getAssociatedTokenAddressSync(mint, owner),
+                safeWallet: safe, safeTokenAccount: getAssociatedTokenAddressSync(mint, safe, true),
                 tokenProgram: TOKEN_PROGRAM_ID,
                 associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
                 systemProgram: SystemProgram.programId,
