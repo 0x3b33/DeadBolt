@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useConnection, useWallet } from '@solana/wallet-adapter-react';
 import { LAMPORTS_PER_SOL, PublicKey } from '@solana/web3.js';
-import { ArrowDownToLine, ArrowUpFromLine, ExternalLink, FileText, Loader2, RotateCcw, Siren, Timer, Unlock } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, ArrowUpFromLine, DoorOpen, ExternalLink, FileText, Loader2, RotateCcw, Siren, Timer, Unlock } from 'lucide-react';
+import CloseVaultDialog from './CloseVaultDialog';
+import { MAX_VAULT_DEPOSIT_LAMPORTS, MAX_VAULT_DEPOSIT_SOL } from '@/lib/vaultLifecycle';
 import ChangeTimerPanel from './ChangeTimerPanel';
 import Countdown from './Countdown';
 import AmountDialog from './AmountDialog';
@@ -53,11 +55,11 @@ const useRemaining = (deadline: number, active: boolean) => {
 
 const VaultCard = ({ vault }: { vault: VaultView }) => {
     const { publicKey } = useWallet();
-    const { readSdk, config, walletBalance, pending, deposit, withdraw, checkIn, updateTimeout, triggerKillSwitch, claimExpired } =
+    const { readSdk, config, walletBalance, pending, deposit, withdraw, checkIn, updateTimeout, triggerKillSwitch, claimExpired, closeVault } =
         useDeadBolt();
     const { toast } = useToast();
     const [receiptLoading, setReceiptLoading] = useState(false);
-    const [dialog, setDialog] = useState<null | 'deposit' | 'withdraw' | 'kill' | 'claim'>(null);
+    const [dialog, setDialog] = useState<null | 'deposit' | 'withdraw' | 'kill' | 'claim' | 'close'>(null);
     const [timerOpen, setTimerOpen] = useState(false);
     const [receipt, setReceipt] = useState<ValuationReceipt | null>(null);
     const [vaultTokens, setVaultTokens] = useState<VaultTokenValue[]>([]);
@@ -85,9 +87,15 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
     }, [deadline, vault.isActive]);
 
     const balanceSol = vault.balanceLamports / LAMPORTS_PER_SOL;
-    const feeLamports = config?.annualFeeLamports ?? 150_000_000;
+    // Per-vault locked terms win over the live global config (older vaults fall back to config).
+    const feeLamports = vault.lockedAnnualFeeLamports ?? config?.annualFeeLamports ?? 150_000_000;
+    const rescueBps = vault.lockedRescueFeeBps ?? config?.rescueFeeBps ?? 50;
+    const feeSol = feeLamports / LAMPORTS_PER_SOL;
     const renewalDue = now > vault.paidUntil;
     const canCoverRenewal = vault.balanceLamports >= feeLamports;
+    const lowRenewalBuffer = vault.isActive && vault.balanceLamports < feeLamports;
+    const depositRoomSol = Math.max(0, (MAX_VAULT_DEPOSIT_LAMPORTS - vault.balanceLamports) / LAMPORTS_PER_SOL);
+    const tokensHeld = vaultTokens.filter((t) => t.amount > 0).length;
 
     const busy = (action: string) => pending === `${vault.address}:${action}`;
     const anyBusy = pending?.startsWith(vault.address) ?? false;
@@ -106,7 +114,7 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
     const executeSweep = async () => {
         const kind: SweepKind = dialog === 'claim' ? 'claim' : 'kill';
         const destination = kind === 'claim' ? vault.backupWallet : vault.safeWallet;
-        const feeBps = config?.rescueFeeBps ?? 50;
+        const feeBps = rescueBps;
         let done: SweepTxData | null = null;
 
         const ok = kind === 'claim' ? await claimExpired(vault, (d) => (done = d)) : await triggerKillSwitch(vault, (d) => (done = d));
@@ -234,9 +242,30 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
                                 Paid until <span className="font-mono">{fmtDate(vault.paidUntil)}</span>
                             </p>
                         )}
+                        {vault.isActive && (
+                            <p className="mt-1 text-[11px] text-muted-foreground">
+                                Locked for life: <span className="font-mono">{feeSol} SOL/yr</span> ·{' '}
+                                <span className="font-mono">{rescueBps / 100}%</span> rescue fee
+                            </p>
+                        )}
                     </div>
                 </div>
             </div>
+
+            {lowRenewalBuffer && (
+                <div role="status" className="mx-5 mb-4 flex gap-3 rounded-lg border border-warning/40 bg-warning/[0.07] p-3 text-xs leading-relaxed sm:mx-6">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+                    <div>
+                        <span className="mb-1 inline-flex rounded-full border border-warning/50 bg-warning/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-warning">
+                            Low SOL renewal buffer
+                        </span>
+                        <p className="text-foreground/90">
+                            Top up {feeSol} SOL before next annual renewal; note: a lapsed renewal NEVER blocks your Emergency Kill Switch or
+                            90-Day Claim.
+                        </p>
+                    </div>
+                </div>
+            )}
 
             {/* SPL tokens held by the vault PDA */}
             <VaultTokens vault={vault} isOwner={isOwner} onHoldings={setVaultTokens} />
@@ -246,7 +275,7 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
                 {(
                     [
                         ['Backup beneficiary', vault.backupWallet, `after ${timerLabel.toLowerCase().replace('-', ' ')} silence`],
-                        ['Safe panic wallet', vault.safeWallet, sameWallet ? 'same as backup' : 'kill-switch target'],
+                        ['Safe panic wallet', vault.safeWallet, sameWallet ? 'same as backup' : 'Emergency Kill Switch target'],
                         ['Last check-in', null, fmtDate(vault.lastCheckIn)],
                     ] as const
                 ).map(([label, addr, hint]) => (
@@ -284,6 +313,22 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
                 </div>
             )}
 
+            {/* Swept vault: owner can reclaim the leftover storage rent for free */}
+            {!vault.isActive && isOwner && (
+                <div className="flex flex-col gap-3 border-t border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                    <p className="text-xs leading-relaxed text-muted-foreground">Close this swept vault to reclaim its Solana storage rent. 0% fee.</p>
+                    <button
+                        type="button"
+                        onClick={() => setDialog('close')}
+                        disabled={anyBusy}
+                        className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-border-strong bg-surface-raised px-4 text-sm font-medium transition hover:bg-accent disabled:opacity-50"
+                    >
+                        {busy('close') ? <Loader2 className="h-4 w-4 animate-spin" /> : <DoorOpen className="h-4 w-4" />}
+                        Close & Reclaim Rent
+                    </button>
+                </div>
+            )}
+
             {/* Actions */}
             {vault.isActive && (
                 <div className="space-y-4 px-5 py-4 sm:px-6">
@@ -303,7 +348,7 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
                                         className="mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-safe px-4 text-sm font-bold text-safe-foreground transition hover:brightness-110 disabled:cursor-not-allowed disabled:bg-surface-raised disabled:text-muted-foreground"
                                     >
                                         {busy('claim') ? <Loader2 className="h-4 w-4 animate-spin" /> : <Unlock className="h-4 w-4" />}
-                                        {expired ? 'Claim Expired Vault' : <span className="font-mono tabular-nums">Claim unlocks in {remaining}</span>}
+                                        {expired ? '90-Day Claim: Release to Me' : <span className="font-mono tabular-nums">90-Day Claim unlocks in {remaining}</span>}
                                     </button>
                                 </div>
                             )}
@@ -319,7 +364,7 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
                                         className="mt-3 inline-flex h-12 w-full animate-pulse-ring items-center justify-center gap-2 rounded-lg bg-danger px-4 text-sm font-bold uppercase tracking-[0.08em] text-danger-foreground shadow-danger transition hover:brightness-110 disabled:animate-none disabled:opacity-50"
                                     >
                                         {busy('kill') ? <Loader2 className="h-4 w-4 animate-spin" /> : <Siren className="h-4 w-4" />}
-                                        Trigger Kill Switch (Emergency Rescue)
+                                        Trigger Emergency Kill Switch
                                     </button>
                                 </div>
                             )}
@@ -362,6 +407,15 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
                                 >
                                     <Timer className="h-4 w-4" /> Change Timer
                                 </button>
+                                <button
+                                    onClick={() => setDialog('close')}
+                                    disabled={anyBusy}
+                                    title="Send 100% of SOL + storage rent to your Safe Cold Wallet with 0% fee and close this vault"
+                                    className="inline-flex h-10 items-center gap-2 rounded-lg border border-border-strong px-4 text-sm font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
+                                >
+                                    {busy('close') ? <Loader2 className="h-4 w-4 animate-spin" /> : <DoorOpen className="h-4 w-4" />}
+                                    Close Vault
+                                </button>
                                 {expired && (
                                     <button
                                         onClick={() => setDialog('claim')}
@@ -380,7 +434,7 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
                                 className="inline-flex h-11 animate-pulse-ring items-center justify-center gap-2 rounded-lg bg-danger px-5 text-sm font-bold uppercase tracking-[0.12em] text-danger-foreground shadow-danger transition hover:brightness-110 disabled:animate-none disabled:opacity-50"
                             >
                                 {busy('kill') ? <Loader2 className="h-4 w-4 animate-spin" /> : <Siren className="h-4 w-4" />}
-                                Trigger Kill Switch
+                                Emergency Kill Switch
                             </button>
                         </div>
                     )}
@@ -400,9 +454,9 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
                 open={dialog === 'deposit'}
                 onOpenChange={(o) => setDialog(o ? 'deposit' : null)}
                 title="Deposit SOL"
-                description="Adds SOL to this vault and resets your check-in timer."
-                maxSol={Math.max(0, walletBalance / LAMPORTS_PER_SOL - 0.01)}
-                maxLabel="Wallet balance"
+                description={`Adds SOL to this vault and resets your check-in timer. V1 vaults hold up to ${MAX_VAULT_DEPOSIT_SOL} SOL.`}
+                maxSol={Math.min(depositRoomSol, Math.max(0, walletBalance / LAMPORTS_PER_SOL - 0.01))}
+                maxLabel={depositRoomSol < walletBalance / LAMPORTS_PER_SOL - 0.01 ? 'Room under 10 SOL cap' : 'Wallet balance'}
                 confirmLabel="Deposit"
                 busy={busy('deposit')}
                 onConfirm={(sol) => deposit(vault, sol)}
@@ -411,11 +465,7 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
                 open={dialog === 'withdraw'}
                 onOpenChange={(o) => setDialog(o ? 'withdraw' : null)}
                 title="Withdraw SOL"
-                description={
-                    renewalDue
-                        ? 'Your annual renewal is due and will be debited from the vault first.'
-                        : 'Send SOL from this vault back to your owner wallet.'
-                }
+                description={`For your protection, all normal withdrawals and vault closures route directly to your immutable Safe Cold Wallet (${shortAddress(vault.safeWallet, 4)}${sameWallet ? ', which is also your backup wallet' : ''}) with 0% protocol fee.${renewalDue ? ' Your annual renewal is due and will be debited from the vault first.' : ''}`}
                 maxSol={Math.max(0, (vault.balanceLamports - (renewalDue && canCoverRenewal ? feeLamports : 0)) / LAMPORTS_PER_SOL)}
                 maxLabel="Withdrawable"
                 confirmLabel="Withdraw"
@@ -429,7 +479,18 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
                 destination={dialog === 'claim' ? vault.backupWallet : vault.safeWallet}
                 balanceSol={balanceSol}
                 busy={busy('kill') || busy('claim')}
+                feeBps={rescueBps}
                 onConfirm={executeSweep}
+            />
+            <CloseVaultDialog
+                open={dialog === 'close'}
+                onOpenChange={(o) => setDialog(o ? 'close' : null)}
+                balanceSol={balanceSol}
+                safeWallet={vault.safeWallet}
+                safeIsBackup={sameWallet}
+                tokensHeld={tokensHeld}
+                busy={busy('close')}
+                onConfirm={() => closeVault(vault)}
             />
             <ValuationReceiptDialog receipt={receipt} onClose={() => setReceipt(null)} />
         </article>
