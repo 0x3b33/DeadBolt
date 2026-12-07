@@ -313,10 +313,10 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
                 </div>
             )}
 
-            {/* Swept vault: owner can reclaim the leftover storage rent for free */}
+            {/* Inactive vault: owner can withdraw remaining SOL without fees */}
             {!vault.isActive && isOwner && (
                 <div className="flex flex-col gap-3 border-t border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-                    <p className="text-xs leading-relaxed text-muted-foreground">Close this swept vault to reclaim its Solana storage rent. 0% fee.</p>
+                    <p className="text-xs leading-relaxed text-muted-foreground">Close this vault to withdraw all remaining SOL to your Safe Wallet. 0% fee.</p>
                     <button
                         type="button"
                         onClick={() => setDialog('close')}
@@ -324,7 +324,7 @@ const VaultCard = ({ vault }: { vault: VaultView }) => {
                         className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-border-strong bg-surface-raised px-4 text-sm font-medium transition hover:bg-accent disabled:opacity-50"
                     >
                         {busy('close') ? <Loader2 className="h-4 w-4 animate-spin" /> : <DoorOpen className="h-4 w-4" />}
-                        Close & Reclaim Rent
+                        Close Vault (Withdraw All SOL)
                     </button>
                 </div>
             )}

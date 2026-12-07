@@ -19,18 +19,18 @@ interface Props {
     safeWallet: string;
     /** True when no separate safe wallet was set (safe = backup wallet). */
     safeIsBackup: boolean;
-    /** Number of SPL tokens still held. Closing is blocked until they're withdrawn. */
+    /** Number of SPL tokens still held. They can still be withdrawn after close. */
     tokensHeld: number;
     busy: boolean;
     onConfirm: () => Promise<boolean>;
 }
 
-/** Owner-only free exit: 100% of SOL + storage rent to the Safe Cold Wallet, 0% protocol fee, account closed. */
+/** Owner-only free exit: 100% of spendable SOL to the Safe Cold Wallet, 0% protocol fee. */
 const CloseVaultDialog = ({ open, onOpenChange, balanceSol, safeWallet, safeIsBackup, tokensHeld, busy, onConfirm }: Props) => (
     <AlertDialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
         <AlertDialogContent>
             <AlertDialogHeader>
-                <AlertDialogTitle className="font-display tracking-tight">Close vault & reclaim rent</AlertDialogTitle>
+                <AlertDialogTitle className="font-display tracking-tight">Close vault (withdraw all SOL)</AlertDialogTitle>
                 <AlertDialogDescription asChild>
                     <div className="space-y-3 text-sm">
                         <p>
@@ -40,7 +40,7 @@ const CloseVaultDialog = ({ open, onOpenChange, balanceSol, safeWallet, safeIsBa
                         </p>
                         <div className="space-y-1 rounded-md bg-surface-sunken px-3 py-2 text-foreground">
                             <div className="font-mono">
-                                {balanceSol.toFixed(4)} SOL + rent <FiatValue sol={balanceSol} className="text-xs text-muted-foreground" />
+                                {balanceSol.toFixed(4)} SOL <FiatValue sol={balanceSol} className="text-xs text-muted-foreground" />
                             </div>
                             <div className="text-xs text-muted-foreground">
                                 Goes to{' '}
@@ -50,13 +50,10 @@ const CloseVaultDialog = ({ open, onOpenChange, balanceSol, safeWallet, safeIsBa
                                 {safeIsBackup && ' (also your backup wallet, because no separate safe wallet was set)'}
                             </div>
                         </div>
-                        <p>
-                            The vault, its timer, Emergency Kill Switch and 90-Day Claim stop existing, and this vault ID can't be reused. Use this to exit or
-                            to self-migrate to V2.
-                        </p>
+                        <p>The vault becomes inactive and this vault ID can't be reused. Any SPL tokens can still be withdrawn later.</p>
                         {tokensHeld > 0 && (
                             <p className="rounded-md border border-warning/40 bg-warning/[0.08] px-3 py-2 text-foreground">
-                                This vault still holds {tokensHeld} SPL token{tokensHeld === 1 ? '' : 's'}. Withdraw {tokensHeld === 1 ? 'it' : 'them'} first.
+                                This vault still holds {tokensHeld} SPL token{tokensHeld === 1 ? '' : 's'}. You can still withdraw {tokensHeld === 1 ? 'it' : 'them'} after closing.
                             </p>
                         )}
                     </div>
@@ -66,7 +63,7 @@ const CloseVaultDialog = ({ open, onOpenChange, balanceSol, safeWallet, safeIsBa
                 <AlertDialogCancel disabled={busy}>Keep vault</AlertDialogCancel>
                 <button
                     type="button"
-                    disabled={busy || tokensHeld > 0}
+                    disabled={busy}
                     onClick={async () => {
                         if (await onConfirm()) onOpenChange(false);
                     }}

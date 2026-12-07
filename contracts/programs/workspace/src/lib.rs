@@ -28,7 +28,10 @@ pub mod workspace {
         partner_bps: u16,
     ) -> Result<()> {
         require!(partner_bps <= 10_000, ErrorCode::InvalidBps);
-        require!(annual_fee_lamports <= MAX_ANNUAL_FEE_LAMPORTS, ErrorCode::FeeTooHigh);
+        require!(
+            annual_fee_lamports <= MAX_ANNUAL_FEE_LAMPORTS,
+            ErrorCode::FeeTooHigh
+        );
         let authority_key = ctx.accounts.authority.key();
         let config = &mut ctx.accounts.config;
         config.admin = authority_key;
@@ -91,7 +94,10 @@ pub mod workspace {
         custom_bps: u16,
     ) -> Result<()> {
         require!(custom_bps <= 10_000, ErrorCode::InvalidBps);
-        require!(partner_wallet != Pubkey::default(), ErrorCode::InvalidPartner);
+        require!(
+            partner_wallet != Pubkey::default(),
+            ErrorCode::InvalidPartner
+        );
         let admin_key = ctx.accounts.admin.key();
         let tier = &mut ctx.accounts.partner_tier;
         tier.partner_wallet = partner_wallet;
@@ -107,7 +113,10 @@ pub mod workspace {
         Ok(())
     }
 
-    pub fn clear_partner_tier(ctx: Context<ClearPartnerTier>, partner_wallet: Pubkey) -> Result<()> {
+    pub fn clear_partner_tier(
+        ctx: Context<ClearPartnerTier>,
+        partner_wallet: Pubkey,
+    ) -> Result<()> {
         emit!(PartnerTierSet {
             partner_wallet,
             custom_bps: 0,
@@ -131,7 +140,7 @@ pub mod workspace {
         let now = Clock::get()?.unix_timestamp;
 
         require!(
-            ctx.accounts.closed_marker.data_is_empty() && ctx.accounts.closed_marker.lamports() == 0,
+            ctx.accounts.closed_marker.owner != &crate::ID,
             ErrorCode::VaultIdRetired
         );
         require!(
@@ -151,7 +160,10 @@ pub mod workspace {
             ErrorCode::InvalidWallet
         );
         if let Some(p) = partner_wallet {
-            require!(p != owner_key && p != Pubkey::default(), ErrorCode::InvalidPartner);
+            require!(
+                p != owner_key && p != Pubkey::default(),
+                ErrorCode::InvalidPartner
+            );
         }
         require!(
             ctx.accounts.partner.key() == partner_wallet.unwrap_or(config.platform_treasury),
@@ -197,7 +209,9 @@ pub mod workspace {
         vault.partner_wallet = partner_wallet;
         vault.timeout_seconds = timeout_seconds;
         vault.last_check_in = now;
-        vault.paid_until = now.checked_add(SECONDS_PER_YEAR).ok_or(ErrorCode::MathOverflow)?;
+        vault.paid_until = now
+            .checked_add(SECONDS_PER_YEAR)
+            .ok_or(ErrorCode::MathOverflow)?;
         vault.created_at = now;
         vault.is_active = true;
         vault.swept_to = None;
@@ -286,7 +300,11 @@ pub mod workspace {
         let spendable = spendable_lamports(&vault_info)?;
         require!(amount <= spendable, ErrorCode::InsufficientVaultBalance);
 
-        move_lamports(&vault_info, &ctx.accounts.safe_wallet.to_account_info(), amount)?;
+        move_lamports(
+            &vault_info,
+            &ctx.accounts.safe_wallet.to_account_info(),
+            amount,
+        )?;
 
         let vault = &mut ctx.accounts.vault;
         vault.last_check_in = now;
@@ -334,8 +352,16 @@ pub mod workspace {
         let fee = bps_of(spendable, fee_bps)?;
         let rest = spendable.checked_sub(fee).ok_or(ErrorCode::MathOverflow)?;
 
-        move_lamports(&vault_info, &ctx.accounts.platform_treasury.to_account_info(), fee)?;
-        move_lamports(&vault_info, &ctx.accounts.safe_wallet.to_account_info(), rest)?;
+        move_lamports(
+            &vault_info,
+            &ctx.accounts.platform_treasury.to_account_info(),
+            fee,
+        )?;
+        move_lamports(
+            &vault_info,
+            &ctx.accounts.safe_wallet.to_account_info(),
+            rest,
+        )?;
 
         let vault = &mut ctx.accounts.vault;
         vault.is_active = false;
@@ -370,8 +396,16 @@ pub mod workspace {
         let fee = bps_of(spendable, fee_bps)?;
         let rest = spendable.checked_sub(fee).ok_or(ErrorCode::MathOverflow)?;
 
-        move_lamports(&vault_info, &ctx.accounts.platform_treasury.to_account_info(), fee)?;
-        move_lamports(&vault_info, &ctx.accounts.backup_wallet.to_account_info(), rest)?;
+        move_lamports(
+            &vault_info,
+            &ctx.accounts.platform_treasury.to_account_info(),
+            fee,
+        )?;
+        move_lamports(
+            &vault_info,
+            &ctx.accounts.backup_wallet.to_account_info(),
+            rest,
+        )?;
 
         let vault = &mut ctx.accounts.vault;
         vault.is_active = false;
@@ -540,8 +574,8 @@ pub mod workspace {
         let bump_arr = [ctx.accounts.vault.bump];
         let seeds: &[&[u8]] = &[b"vault", owner_key.as_ref(), &id_bytes, &bump_arr];
         let signer_seeds: &[&[&[u8]]] = &[seeds];
-        let closed_count =
-            u8::try_from(ctx.remaining_accounts.len()).map_err(|_| error!(ErrorCode::MathOverflow))?;
+        let closed_count = u8::try_from(ctx.remaining_accounts.len())
+            .map_err(|_| error!(ErrorCode::MathOverflow))?;
 
         for info in ctx.remaining_accounts.iter() {
             require!(info.owner == &token::ID, ErrorCode::InvalidWallet);
@@ -562,12 +596,22 @@ pub mod workspace {
             ))?;
         }
 
+        let vault_info = ctx.accounts.vault.to_account_info();
+        let lamports_returned = spendable_lamports(&vault_info)?;
+        move_lamports(
+            &vault_info,
+            &ctx.accounts.safe_wallet.to_account_info(),
+            lamports_returned,
+        )?;
+
+        let vault = &mut ctx.accounts.vault;
+        vault.is_active = false;
+
         let marker = &mut ctx.accounts.closed_marker;
         marker.vault = vault_key;
         marker.closed_at = Clock::get()?.unix_timestamp;
         marker.bump = ctx.bumps.closed_marker;
 
-        let lamports_returned = ctx.accounts.vault.to_account_info().lamports();
         emit!(VaultClosed {
             vault: vault_key,
             owner: owner_key,
@@ -605,8 +649,14 @@ fn effective_partner_bps(config: &Config, tier_info: &AccountInfo) -> Result<u16
 }
 
 fn split_fee(fee: u64, partner_bps: u16, has_partner: bool) -> Result<(u64, u64)> {
-    let partner_share = if has_partner { bps_of(fee, partner_bps)? } else { 0 };
-    let treasury_share = fee.checked_sub(partner_share).ok_or(ErrorCode::MathOverflow)?;
+    let partner_share = if has_partner {
+        bps_of(fee, partner_bps)?
+    } else {
+        0
+    };
+    let treasury_share = fee
+        .checked_sub(partner_share)
+        .ok_or(ErrorCode::MathOverflow)?;
     Ok((partner_share, treasury_share))
 }
 
@@ -666,7 +716,8 @@ fn process_renewal<'info>(
         .checked_add(SECONDS_PER_YEAR)
         .ok_or(ErrorCode::MathOverflow)?;
     vault.paid_until = if extended < now {
-        now.checked_add(SECONDS_PER_YEAR).ok_or(ErrorCode::MathOverflow)?
+        now.checked_add(SECONDS_PER_YEAR)
+            .ok_or(ErrorCode::MathOverflow)?
     } else {
         extended
     };
@@ -1011,7 +1062,7 @@ pub struct OwnerWithdrawToken<'info> {
         seeds = [b"vault", vault.owner.as_ref(), &vault.vault_id.to_le_bytes()],
         bump = vault.bump,
         has_one = owner @ ErrorCode::Unauthorized,
-        constraint = vault.is_active @ ErrorCode::VaultInactive,
+        constraint = vault.is_active || vault.swept_to.is_none() @ ErrorCode::VaultInactive,
     )]
     pub vault: Box<Account<'info, Vault>>,
 
@@ -1124,11 +1175,10 @@ pub struct CloseVault<'info> {
         bump = vault.bump,
         has_one = owner @ ErrorCode::Unauthorized,
         has_one = config @ ErrorCode::Unauthorized,
-        close = safe_wallet,
     )]
     pub vault: Box<Account<'info, Vault>>,
 
-    /// CHECK: Must equal vault.safe_wallet; only receives lamports (vault rent and closed ATA rent).
+    /// CHECK: Must equal vault.safe_wallet; only receives lamports (vault spendable SOL and closed ATA rent).
     #[account(mut, constraint = safe_wallet.key() == vault.safe_wallet @ ErrorCode::InvalidWallet)]
     pub safe_wallet: UncheckedAccount<'info>,
 

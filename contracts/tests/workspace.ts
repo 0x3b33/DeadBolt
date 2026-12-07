@@ -984,7 +984,24 @@ describe("deadbolt vault", () => {
       expect(tokenAmount(treasuryAta) - tBefore).to.equal(5_000n);
     });
 
-    it("close_vault closes an empty vault ATA and rejects a non-empty one", async () => {
+    it("owner_withdraw_token is rejected after kill switch deactivates the vault", async () => {
+      const v = await setupVault({ deposit: SOL });
+      const ownerAta = await fundTokens(v.owner, 1_000n);
+      await sendIx(await depositTokenIx(v.owner, ownerAta, v, 1_000n), v.owner);
+
+      await sendIx(
+        {
+          programAddress,
+          accounts: [ws(v.owner), r(configPDA), w(v.vault), w(v.safe.address), w(admin.address)],
+          data: coder.instruction.encode("trigger_kill_switch", {}),
+        },
+        v.owner
+      );
+
+      await expectFailure(await withdrawTokenIx(v, 1_000n), v.owner, "VaultInactive");
+    });
+
+    it("close_vault can close an empty vault ATA but keeps the vault account alive", async () => {
       const v = await setupVault({ deposit: SOL });
       const ownerAta = await fundTokens(v.owner, 1_000n);
       await sendIx(await depositTokenIx(v.owner, ownerAta, v, 1_000n), v.owner);
@@ -1002,24 +1019,27 @@ describe("deadbolt vault", () => {
       const sBefore = bal(v.safe.address);
       await sendIx(await closeVaultIx(v.owner, v, [vaultAta]), v.owner);
       expect(isClosed(vaultAta)).to.equal(true);
-      expect(isClosed(v.vault)).to.equal(true);
-      expect(bal(v.safe.address) - sBefore).to.equal(vaultBal + ataRent);
+      expect(isClosed(v.vault)).to.equal(false);
+      expect(bal(v.vault)).to.equal(vaultRent());
+      expect(bal(v.safe.address) - sBefore).to.equal(vaultBal - vaultRent() + ataRent);
       expect(oBefore - bal(v.owner.address)).to.equal(5000n + markerRent());
     });
   });
 
   describe("close_vault", () => {
-    it("owner closes vault and safe wallet receives 100% of lamports with zero fee", async () => {
+    it("owner closes vault and safe wallet receives 100% of spendable SOL with zero fee", async () => {
       const v = await setupVault({ deposit: 3n * SOL });
       const vaultBal = bal(v.vault);
       const oBefore = bal(v.owner.address);
       const sBefore = bal(v.safe.address);
       const tBefore = bal(admin.address);
       await sendIx(await closeVaultIx(v.owner, v), v.owner);
-      expect(bal(v.safe.address) - sBefore).to.equal(vaultBal);
+      expect(bal(v.safe.address) - sBefore).to.equal(vaultBal - vaultRent());
       expect(oBefore - bal(v.owner.address)).to.equal(5000n + markerRent());
       expect(bal(admin.address)).to.equal(tBefore);
-      expect(isClosed(v.vault)).to.equal(true);
+      expect(isClosed(v.vault)).to.equal(false);
+      expect(bal(v.vault)).to.equal(vaultRent());
+      expect(fetchAccount<any>("Vault", v.vault).is_active).to.equal(false);
     });
 
     it("rejects close_vault with the owner wallet as safe_wallet", async () => {
@@ -1039,15 +1059,16 @@ describe("deadbolt vault", () => {
       await expectFailure(await closeVaultIx(stranger, v), stranger, "Unauthorized");
     });
 
-    it("closes a swept vault and returns the rent", async () => {
+    it("closes a swept vault and leaves rent in the vault account", async () => {
       const v = await setupVault({ deposit: SOL });
       await sendIx(killSwitchIx(v.owner, v), v.owner);
       const rent = vaultRent();
       expect(bal(v.vault)).to.equal(rent);
       const sBefore = bal(v.safe.address);
       await sendIx(await closeVaultIx(v.owner, v), v.owner);
-      expect(bal(v.safe.address) - sBefore).to.equal(rent);
-      expect(isClosed(v.vault)).to.equal(true);
+      expect(bal(v.safe.address) - sBefore).to.equal(0n);
+      expect(isClosed(v.vault)).to.equal(false);
+      expect(bal(v.vault)).to.equal(rent);
     });
 
     it("writes a tombstone marker on close", async () => {
@@ -1058,15 +1079,31 @@ describe("deadbolt vault", () => {
       expect(marker.closed_at.toNumber()).to.equal(now());
     });
 
-    it("rejects create_vault reusing a closed vault id with VaultIdRetired", async () => {
+    it("rejects create_vault reusing a closed vault id even after tombstone dusting", async () => {
       const v = await setupVault({ deposit: SOL });
       await sendIx(await closeVaultIx(v.owner, v), v.owner);
-      expect(isClosed(v.vault)).to.equal(true);
+      svm.airdrop(await closedFor(v.vault), lamports(1n));
+      expect(isClosed(v.vault)).to.equal(false);
       await expectFailure(
         await createVaultIx(v.owner, v.vault, v.id, v.backup.address, v.safe.address, null, DAY, 0n),
         v.owner,
         "VaultIdRetired"
       );
+    });
+
+    it("owner_withdraw_token still works after close_vault", async () => {
+      const v = await setupVault({ deposit: SOL });
+      const ownerAta = await fundTokens(v.owner, 1_000n);
+      await sendIx(await depositTokenIx(v.owner, ownerAta, v, 1_000n), v.owner);
+      const vaultAta = await ataFor(v.vault, mint.address);
+      await sendIx(await closeVaultIx(v.owner, v), v.owner);
+
+      expect(fetchAccount<any>("Vault", v.vault).is_active).to.equal(false);
+      expect(tokenAmount(vaultAta)).to.equal(1_000n);
+
+      await sendIx(await withdrawTokenIx(v, 1_000n), v.owner);
+      expect(tokenAmount(vaultAta)).to.equal(0n);
+      expect(tokenAmount(await ataFor(v.safe.address, mint.address))).to.equal(1_000n);
     });
 
     it("rejects create_vault with a wrong closed_marker PDA", async () => {
