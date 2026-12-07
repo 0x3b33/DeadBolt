@@ -937,7 +937,7 @@ describe("deadbolt vault", () => {
       };
     }
 
-    it("sweeps tokens to safe wallet after kill switch", async () => {
+    it("sweeps tokens to safe wallet after kill switch (authorized callers only)", async () => {
       const v = await setupVault({ deposit: SOL });
       const ownerAta = await fundTokens(v.owner, 1_000_000n);
       await sendIx(await depositTokenIx(v.owner, ownerAta, v, 1_000_000n), v.owner);
@@ -978,10 +978,172 @@ describe("deadbolt vault", () => {
       );
 
       const tBefore = tokenAmount(treasuryAta);
-      await sendIx(sweepIx(safeAta, treasuryAta, caller), caller);
+      await sendIx(sweepIx(safeAta, treasuryAta, v.owner), v.owner);
       expect(tokenAmount(vaultAta)).to.equal(0n);
       expect(tokenAmount(safeAta)).to.equal(995_000n);
       expect(tokenAmount(treasuryAta) - tBefore).to.equal(5_000n);
+    });
+
+    it("rejects sweep_tokens from unauthorized third party", async () => {
+      const v = await setupVault({ deposit: SOL });
+      const ownerAta = await fundTokens(v.owner, 50_000n);
+      await sendIx(await depositTokenIx(v.owner, ownerAta, v, 50_000n), v.owner);
+      const vaultAta = await ataFor(v.vault, mint.address);
+      const sweepIx = (recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
+        programAddress,
+        accounts: [
+          rs(caller),
+          r(configPDA),
+          r(v.vault),
+          r(mint.address),
+          w(vaultAta),
+          w(recipientAta),
+          w(treasuryAta),
+          r(TOKEN_PROGRAM),
+        ],
+        data: coder.instruction.encode("sweep_tokens", {}),
+      });
+
+      await sendIx(
+        {
+          programAddress,
+          accounts: [ws(v.owner), r(configPDA), w(v.vault), w(v.safe.address), w(admin.address)],
+          data: coder.instruction.encode("trigger_kill_switch", {}),
+        },
+        v.owner
+      );
+
+      const stranger = await funded(2n);
+      const safeAta = await ataFor(v.safe.address, mint.address);
+      const treasuryAta = await ataFor(admin.address, mint.address);
+      await sendIx(
+        [createAtaIx(stranger, v.safe.address, safeAta), createAtaIx(stranger, admin.address, treasuryAta)],
+        stranger
+      );
+
+      await expectFailure(sweepIx(safeAta, treasuryAta, stranger), stranger, "Unauthorized");
+    });
+
+    it("allows safe wallet to call sweep_tokens", async () => {
+      const v = await setupVault({ deposit: SOL });
+      const ownerAta = await fundTokens(v.owner, 75_000n);
+      await sendIx(await depositTokenIx(v.owner, ownerAta, v, 75_000n), v.owner);
+      const vaultAta = await ataFor(v.vault, mint.address);
+      const sweepIx = (recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
+        programAddress,
+        accounts: [
+          rs(caller),
+          r(configPDA),
+          r(v.vault),
+          r(mint.address),
+          w(vaultAta),
+          w(recipientAta),
+          w(treasuryAta),
+          r(TOKEN_PROGRAM),
+        ],
+        data: coder.instruction.encode("sweep_tokens", {}),
+      });
+
+      await sendIx(
+        {
+          programAddress,
+          accounts: [ws(v.owner), r(configPDA), w(v.vault), w(v.safe.address), w(admin.address)],
+          data: coder.instruction.encode("trigger_kill_switch", {}),
+        },
+        v.owner
+      );
+
+      const safeAta = await ataFor(v.safe.address, mint.address);
+      const treasuryAta = await ataFor(admin.address, mint.address);
+      await sendIx(
+        [createAtaIx(v.safe, v.safe.address, safeAta), createAtaIx(v.safe, admin.address, treasuryAta)],
+        v.safe
+      );
+
+      await sendIx(sweepIx(safeAta, treasuryAta, v.safe), v.safe);
+      expect(tokenAmount(vaultAta)).to.equal(0n);
+    });
+
+    it("allows admin to call sweep_tokens", async () => {
+      const v = await setupVault({ deposit: SOL });
+      const ownerAta = await fundTokens(v.owner, 80_000n);
+      await sendIx(await depositTokenIx(v.owner, ownerAta, v, 80_000n), v.owner);
+      const vaultAta = await ataFor(v.vault, mint.address);
+      const sweepIx = (recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
+        programAddress,
+        accounts: [
+          rs(caller),
+          r(configPDA),
+          r(v.vault),
+          r(mint.address),
+          w(vaultAta),
+          w(recipientAta),
+          w(treasuryAta),
+          r(TOKEN_PROGRAM),
+        ],
+        data: coder.instruction.encode("sweep_tokens", {}),
+      });
+
+      await sendIx(
+        {
+          programAddress,
+          accounts: [ws(v.owner), r(configPDA), w(v.vault), w(v.safe.address), w(admin.address)],
+          data: coder.instruction.encode("trigger_kill_switch", {}),
+        },
+        v.owner
+      );
+
+      const safeAta = await ataFor(v.safe.address, mint.address);
+      const treasuryAta = await ataFor(admin.address, mint.address);
+      await sendIx(
+        [createAtaIx(admin, v.safe.address, safeAta), createAtaIx(admin, admin.address, treasuryAta)],
+        admin
+      );
+
+      await sendIx(sweepIx(safeAta, treasuryAta, admin), admin);
+      expect(tokenAmount(vaultAta)).to.equal(0n);
+    });
+
+    it("allows backup wallet to call sweep_tokens after claim_expired_vault", async () => {
+      const v = await setupVault({ deposit: SOL, timeout: DAY });
+      const ownerAta = await fundTokens(v.owner, 90_000n);
+      await sendIx(await depositTokenIx(v.owner, ownerAta, v, 90_000n), v.owner);
+      const vaultAta = await ataFor(v.vault, mint.address);
+      const sweepIx = (recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
+        programAddress,
+        accounts: [
+          rs(caller),
+          r(configPDA),
+          r(v.vault),
+          r(mint.address),
+          w(vaultAta),
+          w(recipientAta),
+          w(treasuryAta),
+          r(TOKEN_PROGRAM),
+        ],
+        data: coder.instruction.encode("sweep_tokens", {}),
+      });
+
+      advance(DAY + 10);
+      const trigger = await funded(1n);
+      await sendIx(
+        {
+          programAddress,
+          accounts: [rs(trigger), r(configPDA), w(v.vault), w(v.backup.address), w(admin.address)],
+          data: coder.instruction.encode("claim_expired_vault", {}),
+        },
+        trigger
+      );
+
+      const backupAta = await ataFor(v.backup.address, mint.address);
+      const treasuryAta = await ataFor(admin.address, mint.address);
+      await sendIx(
+        [createAtaIx(v.backup, v.backup.address, backupAta), createAtaIx(v.backup, admin.address, treasuryAta)],
+        v.backup
+      );
+
+      await sendIx(sweepIx(backupAta, treasuryAta, v.backup), v.backup);
+      expect(tokenAmount(vaultAta)).to.equal(0n);
     });
 
     it("owner_withdraw_token is rejected after kill switch deactivates the vault", async () => {

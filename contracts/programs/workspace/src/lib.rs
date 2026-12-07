@@ -1094,6 +1094,12 @@ pub struct OwnerWithdrawToken<'info> {
 
 #[derive(Accounts)]
 pub struct SweepTokens<'info> {
+    #[account(
+        constraint = caller.key() == vault.owner
+            || caller.key() == vault.safe_wallet
+            || caller.key() == vault.backup_wallet
+            || caller.key() == config.admin @ ErrorCode::Unauthorized,
+    )]
     pub caller: Signer<'info>,
 
     #[account(
