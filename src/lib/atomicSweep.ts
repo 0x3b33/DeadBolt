@@ -22,6 +22,7 @@ import {
 import IDL from '../idl/deadboltIDL.json';
 import { configAddress } from './configAddress';
 import { friendlyError } from './errors';
+import { fetchVault } from './vaultDecode';
 import type { DeadBoltSDK, SDKResult } from './deadbolt';
 
 export type SweepMode = 'kill' | 'claim';
@@ -144,7 +145,7 @@ export const atomicSweep = async (
         const program = new Program(IDL as any, provider);
         const config = new PublicKey(configAddress);
         const [vault, cfg] = await Promise.all([
-            program.account.vault.fetch(vaultAddress) as unknown as Promise<VaultAccount>,
+            fetchVault<VaultAccount>(program, vaultAddress),
             sdk.getConfig(),
         ]);
         if (!cfg.success || !cfg.data) return { success: false, error: cfg.error ?? 'Config unavailable' };

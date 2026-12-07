@@ -17,6 +17,10 @@ export interface VaultView {
     sweptTo: string | null;
     /** Lamports above rent-exemption — i.e. the spendable vault balance. */
     balanceLamports: number;
+    /** Annual renewal fee locked into this vault at creation (null if unknown). */
+    lockedAnnualFeeLamports: number | null;
+    /** Rescue fee (bps) locked into this vault at creation (null if unknown). */
+    lockedRescueFeeBps: number | null;
     roles: VaultRole[];
 }
 

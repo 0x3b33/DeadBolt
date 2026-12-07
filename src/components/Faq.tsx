@@ -1,6 +1,7 @@
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { explorerAddress } from '@/lib/constants';
 import { programId } from '@/lib/configAddress';
+import ProgramImmutabilityBadge from './ProgramImmutabilityBadge';
 
 const Code = ({ children }: { children: React.ReactNode }) => (
     <code className="rounded bg-surface-sunken px-1.5 py-0.5 font-mono text-[12.5px] text-foreground">{children}</code>
@@ -12,10 +13,13 @@ const FAQS: { q: string; a: React.ReactNode }[] = [
         a: (
             <>
                 No. DeadBolt is 100% non-custodial. Each vault's funds sit in its own Solana Program Derived Address
-                (PDA), and only the program's rules can move them: you can withdraw, you or your safe wallet can trigger
-                the kill switch, and your backup wallet can claim once your timer runs out. The smart contract has{' '}
-                <span className="text-foreground">no admin withdrawal function</span>. Only two fees ever leave a vault:
-                the annual renewal and the rescue fee (0.5% today, capped on-chain at 5%).
+                (PDA), and only the program's rules can move them: you can withdraw or close the vault (0% fee, always
+                paid to your Safe Cold Wallet), you or
+                your safe wallet can trigger the <span className="text-foreground">Emergency Kill Switch</span>, and your
+                backup wallet can make the <span className="text-foreground">90-Day Claim</span> once your timer runs out.
+                The smart contract has <span className="text-foreground">no admin withdrawal function</span>. Only two fees
+                ever leave a vault: the annual renewal and the 0.5% rescue fee. Each vault permanently locks in today's
+                0.15 SOL/yr and 0.5% terms for life.
             </>
         ),
     },
@@ -30,15 +34,25 @@ const FAQS: { q: string; a: React.ReactNode }[] = [
                 enforced by strict Anchor account constraints, even if your daily device is compromised.
                 <br />
                 <br />
+                <span className="text-foreground">
+                    Even a fully compromised owner hot key cannot withdraw funds back to itself.
+                </span>{' '}
+                Every exit routes strictly to <Code>safe_wallet</Code> or <Code>backup_wallet</Code>: normal withdrawals,
+                vault closures and the Emergency Kill Switch pay out only to your Safe Cold Wallet, and the 90-Day Claim
+                pays out only to your backup wallet. No instruction in the program can send vault funds to the owner wallet
+                or any other address.
+                <br />
+                <br />
                 No admin function can withdraw, sweep or redirect vault funds, and there is no pause switch: withdrawals,
-                the kill switch and expiry claims always work. The rescue fee is 0.5% today, hard-capped at 5% on-chain.
-                The program is built with zero external DeFi dependencies, using only core Anchor and native Solana token
-                programs.
+                the Emergency Kill Switch and the 90-Day Claim always work. Each vault permanently locks in today's 0.15
+                SOL/yr and 0.5% terms for life. The program is built with zero external DeFi dependencies, using only core
+                Anchor and native Solana token programs.
                 <br />
                 <br />
-                During Devnet and Guarded Beta, program upgrade authority is retained so we can ship audited upgrades. It
-                will move to a Squads multisig and then be permanently frozen (<Code>--final</Code>) after our third-party
-                security review.
+                On Devnet, upgrade authority is retained so we can ship fixes. V1 launches on Mainnet with third-party
+                security reviews in Weeks 1–4 and is then permanently frozen (<Code>Upgrade Authority: None</Code>), with
+                a hard 10 SOL cap per vault. V2 will be a separate Program ID, and moving to it is a free self-migration:
+                close your V1 vault (0% fee, rent back) and open a V2 one.
             </>
         ),
     },
@@ -47,8 +61,8 @@ const FAQS: { q: string; a: React.ReactNode }[] = [
         a: (
             <>
                 Your vault lives permanently on the Solana blockchain, not on our servers. If this site disappears, your
-                backup wallet or safe cold wallet can still call <Code>claim_expired_vault</Code> or{' '}
-                <Code>trigger_kill_switch</Code> directly on-chain, using the program's Anchor IDL, a simple script or any
+                backup wallet or safe cold wallet can still run the 90-Day Claim (<Code>claim_expired_vault</Code>) or the
+                Emergency Kill Switch (<Code>trigger_kill_switch</Code>) directly on-chain, using the program's Anchor IDL, a simple script or any
                 open-source frontend. The program is publicly viewable on{' '}
                 <a href={explorerAddress(programId)} target="_blank" rel="noreferrer" className="text-primary underline-offset-4 hover:underline">
                     Solana Explorer
@@ -62,8 +76,8 @@ const FAQS: { q: string; a: React.ReactNode }[] = [
         a: (
             <>
                 Each vault has a countdown, 90 days by default. Pick a preset from 30 days to a year, or set any custom value from 1 day to 10 years. A check-in,
-                a deposit or a withdrawal from your owner wallet resets it. If the timer reaches zero, anyone can trigger
-                the release, but funds only ever go to the backup wallet you set.
+                a deposit or a withdrawal from your owner wallet resets it. If the timer reaches zero, the 90-Day Claim
+                opens: anyone can trigger the release, but funds only ever go to the backup wallet you set.
             </>
         ),
     },
@@ -71,9 +85,20 @@ const FAQS: { q: string; a: React.ReactNode }[] = [
         q: 'What if the vault can’t cover the 0.15 SOL renewal?',
         a: (
             <>
-                The renewal is skipped. Nothing breaks and nothing is locked. Check-ins, withdrawals, the kill switch and
-                expiry claims all keep working, and an emergency rescue is never blocked by an unpaid renewal. Top up
-                the vault and the fee is collected at your next check-in.
+                The renewal is skipped. Nothing breaks and nothing is locked. Check-ins, withdrawals, the Emergency Kill
+                Switch and the 90-Day Claim all keep working: a lapsed renewal never blocks either. My Vaults warns you
+                when a vault (for example a USDC-heavy one) holds less than 0.15 SOL. Top up and the fee is collected at
+                your next check-in.
+            </>
+        ),
+    },
+    {
+        q: 'How much can one vault hold?',
+        a: (
+            <>
+                DeadBolt V1 supports vaults up to 10 SOL (making the most sense from 1–10 SOL and up). The cap is enforced
+                on-chain, so once V1 is frozen the worst-case exposure of any single vault is strictly limited. You can
+                open several vaults. V2 will launch as a separate contract for larger vaults and staking.
             </>
         ),
     },
@@ -83,7 +108,7 @@ const FAQS: { q: string; a: React.ReactNode }[] = [
             <>
                 Protect SOL, USDC, USDT, and all Solana SPL tokens in a single non-custodial vault. Any token on the
                 classic SPL Token Program can be deposited, and each one gets its own token account owned by your vault
-                PDA. Kill switches and expiry claims rescue everything: SOL is swept right away, and every token balance
+                PDA. The Emergency Kill Switch and the 90-Day Claim rescue everything: SOL is swept right away, and every token balance
                 is swept to the same destination wallet with the same rescue fee. Token-2022 tokens aren't supported yet.
             </>
         ),
@@ -105,6 +130,7 @@ const Faq = () => (
                     radius. Your isolated Solana PDA vault has no private key to steal, no pooled funds to drain, and
                     strictly locked Safe and Backup destinations that cannot be changed after creation.
                 </p>
+                <ProgramImmutabilityBadge className="mt-6 max-w-sm" />
             </div>
             <Accordion type="single" collapsible defaultValue="item-0" className="w-full">
                 {FAQS.map((f, i) => (

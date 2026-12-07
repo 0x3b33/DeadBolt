@@ -38,8 +38,8 @@ const Partners = () => {
     const { stats, loading, error, reload } = usePartnerStats(address);
 
     const feeSol = config ? config.annualFeeLamports / LAMPORTS_PER_SOL : DEFAULT_ANNUAL_FEE_SOL;
-    // Custom PartnerTier rate if this address has one, else the global default (20%).
-    const pct = stats ? stats.commissionBps / 100 : config ? config.partnerBps / 100 : 20;
+    // Custom PartnerTier rate if this address has one, else the live global default (15% fallback).
+    const pct = stats ? stats.commissionBps / 100 : config ? config.partnerBps / 100 : 15;
     const perVault = (feeSol * pct) / 100;
 
     const copy = async () => {

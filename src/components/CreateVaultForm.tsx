@@ -8,7 +8,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import FortressTeaser from '@/components/FortressTeaser';
 import FiatValue from '@/components/FiatValue';
-import StakingEstimator from '@/components/StakingEstimator';
+import V2YieldPreviewDialog from '@/components/V2YieldPreviewDialog';
+import V1CapNotice from '@/components/V1CapNotice';
+import DestinationPingCheck from '@/components/DestinationPingCheck';
+import { MAX_VAULT_DEPOSIT_SOL, type PingResult } from '@/lib/vaultLifecycle';
 import CoinGeckoAttribution from '@/components/CoinGeckoAttribution';
 import { useDeadBolt } from '@/hooks/useDeadBolt';
 import { useReferral } from '@/hooks/useReferral';
@@ -57,6 +60,8 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
     const [testMinute, setTestMinute] = useState(false);
     const [depositSol, setDepositSol] = useState(String(RECOMMENDED_DEPOSIT_SOL));
     const [touched, setTouched] = useState(false);
+    /** Test-ping result, keyed to the exact destination set it verified. */
+    const [ping, setPing] = useState<{ key: string; result: PingResult } | null>(null);
 
     const me = publicKey?.toBase58();
     const feeSol = (config?.annualFeeLamports ?? 150_000_000) / LAMPORTS_PER_SOL;
@@ -65,6 +70,16 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
     const total = feeSol + dep;
     const busy = pending === 'create';
     const effectiveRef = referrer && referrer !== me ? referrer : null;
+
+    const safeDest = separateSafe ? safe.trim() : backup.trim();
+    const destKey = `${backup.trim()}|${safeDest}`;
+    const pingResult = ping?.key === destKey ? ping.result : null;
+    const destinations = separateSafe
+        ? [
+              { label: 'Backup wallet', address: backup.trim() },
+              { label: 'Safe wallet', address: safeDest },
+          ]
+        : [{ label: 'Backup + Safe wallet', address: backup.trim() }];
 
     const errors = useMemo(() => {
         const e: Record<string, string> = {};
@@ -77,6 +92,7 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
         const d = Number(days);
         if (!testMinute && (!Number.isInteger(d) || d < 1 || d > 3650)) e.days = 'Between 1 and 3650 days';
         if (!Number.isFinite(dep) || dep < 0) e.deposit = 'Enter 0 or more';
+        else if (dep > MAX_VAULT_DEPOSIT_SOL) e.deposit = `DeadBolt V1 vaults hold at most ${MAX_VAULT_DEPOSIT_SOL} SOL`;
         if (walletBalance > 0 && total * LAMPORTS_PER_SOL > walletBalance) e.deposit = 'Insufficient wallet balance';
         return e;
     }, [backup, safe, separateSafe, days, testMinute, dep, me, total, walletBalance]);
@@ -85,7 +101,7 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
         ev.preventDefault();
         setTouched(true);
         if (!publicKey) return setVisible(true);
-        if (Object.keys(errors).length) return;
+        if (Object.keys(errors).length || !pingResult) return;
         const ok = await createVault({
             backupWallet: backup.trim(),
             // Optional safe wallet: default to the backup wallet when no separate one is set.
@@ -99,11 +115,13 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
             setSafe('');
             setSeparateSafe(false);
             setTouched(false);
+            setPing(null);
             onCreated();
         }
     };
 
     const err = (k: string) => (touched ? errors[k] : undefined);
+    const destinationsValid = !errors.backup && !errors.safe;
 
     return (
         <form onSubmit={submit} className="grid gap-5 lg:grid-cols-[1.5fr_1fr]">
@@ -120,8 +138,8 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
                     label="Backup wallet"
                     hint={
                         separateSafe
-                            ? 'Where funds go if check-ins are missed — lost-key recovery or inheritance.'
-                            : 'Where funds go if check-ins are missed. Also receives funds (and can trigger) the Kill Switch.'
+                            ? '90-Day Claim destination if check-ins are missed — lost-key recovery or inheritance.'
+                            : '90-Day Claim destination if check-ins are missed. Also receives (and can trigger) the Emergency Kill Switch, and receives all normal withdrawals and vault closures.'
                     }
                     error={err('backup')}
                 >
@@ -137,18 +155,28 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
                             className="mt-0.5"
                         />
                         <span>
-                            <span className="block text-sm font-medium">Use a separate wallet for Instant Panic Kill Switch (optional)</span>
+                            <span className="block text-sm font-medium">Use a separate safe wallet for the Emergency Kill Switch (optional)</span>
                             <span className="mt-0.5 block text-xs text-muted-foreground">
-                                Leave off to send kill-switch rescues to your backup wallet too.
+                                Recommended. Leave off and Emergency Kill Switch rescues, withdrawals and vault closures all go to your backup wallet.
                             </span>
                         </span>
                     </label>
                     {separateSafe && (
-                        <Field id="safe" label="Safe cold wallet" hint="Kill-switch destination. Can also trigger the sweep itself if your main wallet is compromised." error={err('safe')}>
+                        <Field id="safe" label="Safe cold wallet" hint="Receives the Emergency Kill Switch and every normal withdrawal or vault closure. Can also trigger the sweep itself if your main wallet is compromised." error={err('safe')}>
                             <Input id="safe" value={safe} onChange={(e) => setSafe(e.target.value)} placeholder="Hardware / cold wallet address" className="h-11 bg-surface font-mono text-sm" />
                         </Field>
                     )}
                 </div>
+
+                {publicKey && (
+                    <DestinationPingCheck
+                        destinations={destinations}
+                        ready={destinationsValid}
+                        result={pingResult}
+                        onResult={(result) => setPing({ key: destKey, result })}
+                        error={touched && !pingResult ? 'Verify both destination wallets before creating the vault.' : undefined}
+                    />
+                )}
 
                 <Field
                     id="days"
@@ -222,9 +250,14 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
                 <FortressTeaser />
 
                 <div className="grid gap-6 sm:grid-cols-2">
-                    <Field id="deposit" label="Initial deposit" hint={`We recommend ≥ ${RECOMMENDED_DEPOSIT_SOL} SOL so renewals auto-debit.`} error={err('deposit')}>
+                    <Field
+                        id="deposit"
+                        label="Initial deposit"
+                        hint={`Up to ${MAX_VAULT_DEPOSIT_SOL} SOL per V1 vault. Keep ≥ ${RECOMMENDED_DEPOSIT_SOL} SOL so renewals auto-debit.`}
+                        error={err('deposit')}
+                    >
                         <div className="relative">
-                            <Input id="deposit" type="number" min={0} step="0.01" value={depositSol} onChange={(e) => setDepositSol(e.target.value)} className="h-11 bg-surface-sunken pr-14 font-mono" />
+                            <Input id="deposit" type="number" min={0} max={MAX_VAULT_DEPOSIT_SOL} step="0.01" value={depositSol} onChange={(e) => setDepositSol(e.target.value)} className="h-11 bg-surface-sunken pr-14 font-mono" />
                             <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">SOL</span>
                         </div>
                         <FiatValue sol={dep} className="block font-mono text-sm text-foreground/80" />
@@ -236,17 +269,18 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
                         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                         <p className="text-foreground/85">
                             With less than {feeSol} SOL in the vault, next year's renewal can't be auto-debited. Recovery and
-                            kill switch still work regardless.
+                            the Emergency Kill Switch and 90-Day Claim still work regardless.
                         </p>
                     </div>
                 )}
 
-                <StakingEstimator depositSol={dep} feeSol={feeSol} />
+                <V2YieldPreviewDialog depositSol={dep} feeSol={feeSol} />
             </div>
 
             <aside className="panel flex flex-col p-5 sm:p-7">
                 <h3 className="font-display text-lg font-semibold tracking-tight">Fee receipt</h3>
                 <p className="mt-1 text-xs text-muted-foreground">Exactly what you sign — nothing hidden.</p>
+                <V1CapNotice className="mt-4" />
                 <dl className="mt-5 space-y-3 text-sm">
                     <div className="flex items-baseline justify-between gap-3">
                         <dt>
@@ -270,8 +304,8 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
                     </div>
                     <div className="flex items-baseline justify-between gap-3">
                         <dt>
-                            Emergency Rescue / Claim Fee
-                            <span className="block text-xs text-muted-foreground">only if triggered · on this deposit</span>
+                            Kill Switch / 90-Day Claim Fee
+                            <span className="block text-xs text-muted-foreground">only if triggered · locked for life</span>
                         </dt>
                         <dd className="text-right font-mono">
                             {rescuePct}%
@@ -309,7 +343,7 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
                                     <span className="font-mono text-foreground">{shortAddress(effectiveRef)}</span>
                                 </span>
                                 <span className="block">
-                                    {(config?.partnerBps ?? 3000) / 100}% of the annual fee goes to this partner on-chain.
+                                    {(config?.partnerBps ?? 1500) / 100}% of the annual fee goes to this partner on-chain.
                                 </span>
                             </span>
                         </div>
@@ -321,8 +355,9 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
 
                 <ul className="mt-5 space-y-1.5 text-xs text-muted-foreground">
                     <li>· Renews yearly from the vault balance — no card, no subscription.</li>
-                    <li>· Kill switch & recovery never blocked by an unpaid renewal.</li>
+                    <li>· Emergency Kill Switch & 90-Day Claim are never blocked by an unpaid renewal.</li>
                     <li>· 0.5% fee only when funds are rescued or claimed.</li>
+                    <li>· Withdraw or close any time with 0% fee: funds and rent always go to your Safe Cold Wallet, never back to this hot wallet.</li>
                 </ul>
 
                 <p className="mt-4 text-[11px] text-muted-foreground">Fiat values are computed in your browser and never stored.</p>
@@ -330,11 +365,15 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
 
                 <button
                     type="submit"
-                    disabled={busy}
+                    disabled={busy || (!!publicKey && !pingResult)}
                     className="mt-auto inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-primary text-sm font-semibold text-primary-foreground transition hover:brightness-110 disabled:opacity-60 lg:mt-8"
                 >
                     {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                    {publicKey ? `Create vault · ${total.toFixed(2)} SOL` : 'Connect wallet to continue'}
+                    {!publicKey
+                        ? 'Connect wallet to continue'
+                        : pingResult
+                          ? `Create vault · ${total.toFixed(2)} SOL`
+                          : 'Verify wallets first (Step 1)'}
                 </button>
             </aside>
         </form>

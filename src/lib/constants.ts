@@ -64,7 +64,7 @@ export const IS_DEVNET = CLUSTER === 'devnet';
 export const IS_MAINNET = CLUSTER === 'mainnet-beta' || CLUSTER === 'mainnet';
 
 /** Public source of the on-chain program (shown in the footer for verification). */
-export const GITHUB_REPO_URL = 'https://github.com/jrdbacosta/deadbolt-contracts';
+export const GITHUB_REPO_URL = 'https://github.com/jrdbacosta/DeadBolt';
 
 /**
  * Test-only UI (e.g. the "1 Min (Test)" timer) is shown only on devnet or a local validator —

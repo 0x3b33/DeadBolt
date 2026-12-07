@@ -1,6 +1,6 @@
 /**
  * Solana JSON-RPC proxy for DeadBolt.
- * - Keeps the Helius key server-side in the HELIUS_RPC_URL secret.
+ * - Keeps the Helius key server-side (secret: HELIUS_RPC_URL, e.g. https://devnet.helius-rpc.com/?api-key=...).
  *   The browser only ever sees this function's URL, never the key.
  * - Without the secret it falls back to Solana's public devnet RPC, so the app keeps working.
  * - Only standard Solana RPC methods are forwarded (allowlist), with size/batch limits,

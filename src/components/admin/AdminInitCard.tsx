@@ -11,8 +11,8 @@ const AdminInitCard = () => {
     const { publicKey } = useWallet();
     const { initializeConfig, pending } = useDeadBolt();
     const [fee, setFee] = useState(String(DEFAULT_ANNUAL_FEE_SOL));
-    // DEFAULT_PARTNER_BPS (2000) in lib.rs — partners earn from annual fees only.
-    const [pct, setPct] = useState('20');
+    // DEFAULT_PARTNER_BPS (1500) in lib.rs — partners earn from annual fees only.
+    const [pct, setPct] = useState('15');
 
     const feeNum = Number(fee);
     const pctNum = Number(pct);

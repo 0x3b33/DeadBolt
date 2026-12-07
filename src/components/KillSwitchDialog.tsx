@@ -18,11 +18,13 @@ interface Props {
     destination: string;
     balanceSol: number;
     busy: boolean;
+    /** Rescue fee locked into this vault at creation (bps). Defaults to 50 (0.5%). */
+    feeBps?: number;
     onConfirm: () => Promise<boolean>;
 }
 
-const KillSwitchDialog = ({ open, onOpenChange, mode, destination, balanceSol, busy, onConfirm }: Props) => {
-    const fee = balanceSol * 0.005;
+const KillSwitchDialog = ({ open, onOpenChange, mode, destination, balanceSol, busy, feeBps = 50, onConfirm }: Props) => {
+    const fee = (balanceSol * feeBps) / 10_000;
     const isKill = mode === 'kill';
 
     return (
@@ -33,7 +35,7 @@ const KillSwitchDialog = ({ open, onOpenChange, mode, destination, balanceSol, b
                         <Siren className="h-5 w-5 text-danger" />
                     </div>
                     <AlertDialogTitle className="font-display text-xl tracking-tight">
-                        {isKill ? 'Trigger kill switch?' : 'Claim expired vault?'}
+                        {isKill ? 'Trigger the Emergency Kill Switch?' : 'Run the 90-Day Claim?'}
                     </AlertDialogTitle>
                     <AlertDialogDescription>
                         {isKill
@@ -52,7 +54,7 @@ const KillSwitchDialog = ({ open, onOpenChange, mode, destination, balanceSol, b
                         <dd>{balanceSol.toFixed(4)} SOL</dd>
                     </div>
                     <div className="flex justify-between">
-                        <dt className="text-muted-foreground">Rescue fee (0.5%)</dt>
+                        <dt className="text-muted-foreground">Rescue fee ({feeBps / 100}%, locked)</dt>
                         <dd>−{fee.toFixed(4)} SOL</dd>
                     </div>
                     <div className="flex justify-between border-t border-border pt-2 font-semibold">

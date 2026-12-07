@@ -5,8 +5,8 @@ import PricingBadge from './PricingBadge';
 const BENEFITS = [
     {
         icon: KeyRound,
-        title: 'Recover Lost Keys in 90 Days',
-        body: 'Miss your check-in window and the vault releases to your backup wallet — automatically, on-chain.',
+        title: '90-Day Claim',
+        body: 'Lose your keys or miss your check-in window and the vault releases to your backup wallet, automatically and on-chain.',
         tone: 'text-primary',
     },
     {
@@ -17,14 +17,14 @@ const BENEFITS = [
     },
     {
         icon: ShieldAlert,
-        title: 'Instant Hack Kill Switch',
-        body: 'Compromised? You or your safe cold wallet can sweep SOL and every token out in one move.',
+        title: 'Emergency Kill Switch',
+        body: 'Compromised? You or your safe cold wallet can sweep SOL and every token to the safe wallet in one move.',
         tone: 'text-danger',
     },
     {
         icon: Landmark,
         title: 'Hands-Free Crypto Inheritance',
-        body: 'No lawyers, no custodians. Your backup wallet inherits once the timer lapses.',
+        body: 'No lawyers, no custodians. Your backup wallet inherits through the 90-Day Claim once the timer lapses.',
         tone: 'text-safe',
     },
 ];

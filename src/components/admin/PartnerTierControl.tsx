@@ -4,7 +4,10 @@ import { Input } from '@/components/ui/input';
 import { useDeadBolt } from '@/hooks/useDeadBolt';
 import { cn } from '@/lib/utils';
 
-const QUICK = [2000, 2500, 3000];
+/** 10% (post-launch default) · 15% (launch default) · 20% / 25% (VIP partners). */
+const QUICK = [1000, 1500, 2000, 2500];
+/** Policy cap for custom VIP tiers (the program itself accepts up to 100%). */
+const MAX_TIER_PCT = 50;
 
 interface Props {
     partner: string;
@@ -20,7 +23,7 @@ const PartnerTierControl = ({ partner, customBps, onChanged }: Props) => {
     const busy = pending === `tier:${partner}`;
 
     const customNum = Number(custom);
-    const customValid = custom !== '' && Number.isFinite(customNum) && customNum >= 0 && customNum <= 100;
+    const customValid = custom !== '' && Number.isFinite(customNum) && customNum >= 0 && customNum <= MAX_TIER_PCT;
 
     const apply = async (bps: number) => {
         if (await setPartnerTier(partner, bps)) {
@@ -58,9 +61,10 @@ const PartnerTierControl = ({ partner, customBps, onChanged }: Props) => {
                     onChange={(e) => setCustom(e.target.value)}
                     type="number"
                     min={0}
-                    max={100}
+                    max={MAX_TIER_PCT}
                     step="0.01"
-                    placeholder="%"
+                    placeholder={`≤${MAX_TIER_PCT}%`}
+                    title={`Custom commission, 0–${MAX_TIER_PCT}%`}
                     aria-label="Custom commission percent"
                     className="h-7 w-16 bg-surface-sunken px-2 font-mono text-[11px]"
                 />

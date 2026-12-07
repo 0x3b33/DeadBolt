@@ -2,7 +2,8 @@ import { useEffect } from 'react';
 import { motion } from 'framer-motion';
 import Layout from '@/components/Layout';
 import RichText from '@/components/RichText';
-import { EXECUTIVE_SUMMARY, PHASES, PILLARS, ROADMAP_WEEKS } from '@/lib/roadmapContent';
+import ProgramImmutabilityBadge from '@/components/ProgramImmutabilityBadge';
+import { EXECUTIVE_SUMMARY, LITEPAPER_HERO, LITEPAPER_TITLE, PHASES, PILLARS, ROADMAP_WEEKS } from '@/lib/roadmapContent';
 
 const ease = [0.4, 0, 0.2, 1] as const;
 
@@ -14,7 +15,7 @@ const reveal = {
 
 const Roadmap = () => {
     useEffect(() => {
-        document.title = 'Roadmap — DeadBolt';
+        document.title = 'Litepaper & Roadmap — DeadBolt';
         return () => {
             document.title = 'DeadBolt — Your Keys. Your Exit Plan.';
         };
@@ -40,9 +41,16 @@ const Roadmap = () => {
                         transition={{ duration: 0.6, ease, delay: 0.05 }}
                         className="mt-3 max-w-4xl font-display text-4xl font-semibold leading-[1.06] tracking-[-0.025em] sm:text-5xl md:text-6xl"
                     >
-                        Self-Custody Panic Vault, Staking Locker &amp;{' '}
-                        <span className="text-primary">90-Day Recovery Protocol</span>
+                        {LITEPAPER_TITLE.lead} <span className="text-primary">{LITEPAPER_TITLE.accent}</span>
                     </motion.h1>
+                    <motion.p
+                        initial={{ opacity: 0, y: 14 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.6, ease, delay: 0.12 }}
+                        className="mt-6 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg"
+                    >
+                        <RichText text={LITEPAPER_HERO} />
+                    </motion.p>
                 </div>
             </section>
 
@@ -93,6 +101,7 @@ const Roadmap = () => {
                         <p className="mt-3 font-display text-3xl font-semibold tracking-[-0.02em]">
                             {ROADMAP_WEEKS} weeks<span className="text-primary">.</span>
                         </p>
+                        <ProgramImmutabilityBadge className="mt-6" />
                     </div>
 
                     <ol className="relative">

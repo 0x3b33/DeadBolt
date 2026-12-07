@@ -32,7 +32,9 @@ const App = () => {
                         <Routes>
                             <Route path="/" element={<Index />} />
                             <Route path="/partners" element={<Partners />} />
+                            {/* Public, wallet-free pages: never gated, redirected or wrapped in auth. */}
                             <Route path="/roadmap" element={<Roadmap />} />
+                            <Route path="/litepaper" element={<Roadmap />} />
                             <Route path="/admin" element={<Admin />} />
                             <Route path="*" element={<NotFound />} />
                         </Routes>

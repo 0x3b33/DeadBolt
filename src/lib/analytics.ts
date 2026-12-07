@@ -23,6 +23,8 @@ export type ActionLabel =
     | 'token_deposit'
     | 'token_withdraw'
     | 'sweep_tokens'
+    | 'close_vault'
+    | 'test_ping'
     | 'faucet';
 
 export type ErrorKind = 'rejected' | 'insufficient_sol' | 'rpc_timeout' | 'network' | 'simulation' | 'program' | 'not_live' | 'unknown';

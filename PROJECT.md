@@ -22,7 +22,7 @@
 - **Safety Guarantee:** Unpaid annual renewals NEVER block `trigger_kill_switch`, `claim_expired_vault`, or `owner_withdraw`.
 
 ### 2.2 Partner commission (annual fee only)
-- **Default rate:** `DEFAULT_PARTNER_BPS = 2000` (20%) for new configs; stored globally as `config.partner_bps` and adjustable via `update_config`. The existing devnet config keeps whatever value it was initialized with until updated.
+- **Default rate:** `DEFAULT_PARTNER_BPS = 1500` (15%) for new configs (launch rate; planned to drop to 10% after launch, with higher custom tiers for VIP partners — not advertised publicly); stored globally as `config.partner_bps` and adjustable via `update_config`. The existing devnet config keeps whatever value it was initialized with until updated.
 - **Per-partner custom tiers — `PartnerTier` PDA** (seeds `[b"partner", partner_wallet]`): `partner_wallet: Pubkey`, `custom_bps: u16`, `is_active: bool`, `bump: u8`.
   - `set_partner_tier(partner_wallet, custom_bps)` — admin only (`has_one = admin` on config), `custom_bps <= 10_000`, `init_if_needed` (admin pays rent). Emits `PartnerTierSet`.
   - `clear_partner_tier(partner_wallet)` — admin only; closes the PDA (rent back to admin) so the partner falls back to `config.partner_bps`. Emits `PartnerTierSet { is_active: false }`.
@@ -88,7 +88,7 @@ Data is loaded by `useProtocolMonitor` (`src/hooks/useProtocolMonitor.ts`) with 
 3. **Partners & Tier Rewards** (`PartnersTab`)
    - Leaderboard grouped by `vault.partner_wallet` (plus partners with a tier and no referrals yet): referred vaults, SOL locked by referrals, commission earned, current tier (Default X% / Custom Y%).
    - **Commission earned is exact:** the partner wallet's lamport delta in each `VaultCreated` / `RenewalProcessed` transaction (skipped if the partner signed it). Rescue fees never count.
-   - Inline **Adjust Tier** (`PartnerTierControl`): 20% / 25% / 30% pills, custom %, Reset (→ `clear_partner_tier`). A form sets a tier for a partner before their first referral.
+   - Inline **Adjust Tier** (`PartnerTierControl`): 10% / 15% / 20% / 25% pills, custom %, Reset (→ `clear_partner_tier`). A form sets a tier for a partner before their first referral.
 4. **Ledger & Config** (`LedgerConfigTab`)
    - Filterable event ledger: `VaultCreated`, `CheckedIn`, `TimeoutUpdated`, `Deposited`, `Withdrawn`, `RenewalProcessed`, `KillSwitchTriggered`, `VaultClaimed`, `TokensSwept`, `PartnerTierSet`, plus `UpdateConfig` / `Failed`. SOL amounts to 9 decimals (lamport-exact), Solscan links.
    - Global settings form (`update_config`): Annual Fee (SOL), Default Partner %, Emergency Rescue Fee % (0–5%, validated client-side and on-chain), Treasury and Admin transfer. Only changed fields are sent.
@@ -101,7 +101,7 @@ Data is loaded by `useProtocolMonitor` (`src/hooks/useProtocolMonitor.ts`) with 
 ### 4.8 Footer verification strip (`src/components/VerifyStrip.tsx`)
 - **Network badge:** `DEVNET` (amber) while `CLUSTER` is devnet; switches automatically to `MAINNET LIVE` (green) when `CLUSTER` is `mainnet-beta`.
 - **Program ID:** shortened `ARNGGV2…ZuKpq`, linked to Solscan (cluster-aware) with a copy button. Reads `programId` from `src/lib/configAddress.ts` — update that on mainnet deploy.
-- **Source:** link to `GITHUB_REPO_URL` (`https://github.com/jrdbacosta/deadbolt-contracts`) in `src/lib/constants.ts`.
+- **Source:** link to `GITHUB_REPO_URL` (`https://github.com/jrdbacosta/DeadBolt`) in `src/lib/constants.ts`.
 
 ### 4.9 Code layout notes
 - `src/lib/deadbolt.ts` (main SDK) is very large; add new feature code in focused modules (`partnerTiers.ts`, `adminAnalytics.ts`, `programStorage.ts`) instead of growing it.
@@ -109,7 +109,7 @@ Data is loaded by `useProtocolMonitor` (`src/hooks/useProtocolMonitor.ts`) with 
 ## 5. Roadmap
 
 - **Phase 1 (Current — Devnet Validation):** End-to-end testing of vault creation, 1-minute test claims, kill switch sweeps, SPL sweeps, partner splits incl. custom tiers, rescue fee changes, and admin config updates.
-- **Phase 2 (Mainnet Launch):** Deploy the verified program to Mainnet-Beta with `--max-len` headroom, initialize production `Config` (default partner 20%, rescue 0.5%), switch `CLUSTER`/RPC (test UI hides automatically), publish the IDL for trustless verification.
+- **Phase 2 (Mainnet Launch):** Deploy the verified program to Mainnet-Beta with `--max-len` headroom, initialize production `Config` (default partner 15%, rescue 0.5%), switch `CLUSTER`/RPC (test UI hides automatically), publish the IDL for trustless verification.
 - **Phase 2.5 — V2: Tiered Multi-Vault Sharding (next post-mainnet milestone):** see section 6.
 - **Phase 3 (Future):**
   - Optional off-chain check-in reminders (Telegram / email from public wallet events).

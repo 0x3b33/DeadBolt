@@ -172,7 +172,7 @@ const VaultTokens = ({ vault, isOwner, onHoldings }: Props) => {
                 open={dialog?.mode === 'withdraw'}
                 onOpenChange={(o) => !o && setDialog(null)}
                 title="Withdraw token"
-                description="Send this token from the vault back to your owner wallet."
+                description={`For your protection, all normal withdrawals and vault closures route directly to your immutable Safe Cold Wallet (${shortAddress(vault.safeWallet, 4)}) with 0% protocol fee.`}
                 tokens={holdings}
                 meta={meta}
                 fixedMint={dialog?.mode === 'withdraw' ? dialog.mint : undefined}

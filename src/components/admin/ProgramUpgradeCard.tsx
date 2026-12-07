@@ -9,6 +9,7 @@ import { useDeadBolt } from '@/hooks/useDeadBolt';
 import { explorerAddress, explorerTx, shortAddress } from '@/lib/constants';
 import { extendCostLamports, extendProgramStorage, getProgramStorage, type ProgramStorageInfo } from '@/lib/programStorage';
 import { cn } from '@/lib/utils';
+import ProgramDeployPanel from './ProgramDeployPanel';
 
 const DEFAULT_BYTES = 60_000;
 
@@ -192,6 +193,8 @@ const ProgramUpgradeCard = () => {
                     </button>
                 </div>
             )}
+
+            <ProgramDeployPanel storage={storage} onDone={load} />
         </section>
     );
 };

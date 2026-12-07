@@ -78,7 +78,10 @@ const LADDER: Rung[] = [
 const MOAT = [
     { title: '@deadbolt/sdk', body: 'Permissionless SDK so any wallet or app can create and protect vaults without asking us.' },
     { title: 'Solana Blinks', body: 'Check in or fire the Kill Switch straight from Phantom feeds and X posts.' },
-    { title: '20%–30% on-chain rev-share', body: 'Paid automatically to consumer wallets and estate planners on every referred vault fee.' },
+    {
+        title: '15% on-chain rev-share',
+        body: 'Paid automatically to consumer wallets and estate planners on every referred vault fee. Custom on-chain tiers for strategic VIP partners.',
+    },
 ];
 
 const SectionTitle = ({ children }: { children: React.ReactNode }) => (

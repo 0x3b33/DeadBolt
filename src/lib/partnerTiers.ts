@@ -62,4 +62,38 @@ export const setPartnerTier = async (provider: AnchorProvider, partnerWallet: st
     if (!admin) return { success: false, error: 'Wallet not connected' };
     const partner = parsePartner(partnerWallet);
     if (!partner) return { success: false, error: 'Invalid partner address' };
-    if (!Number.isInteger(customBps) || customBps
+    if (!Number.isInteger(customBps) || customBps < 0 || customBps > MAX_PARTNER_TIER_BPS)
+        return { success: false, error: `Commission must be 0–${MAX_PARTNER_TIER_BPS / 100}%` };
+    try {
+        const builder = programFor(provider)
+            .methods.setPartnerTier(partner, customBps)
+            .accountsPartial({ admin, config: CONFIG, partnerTier: derivePartnerTierPda(partner), systemProgram: SystemProgram.programId });
+        return { success: true, data: { signature: await sendChecked(provider, builder) } };
+    } catch (error) {
+        console.error('[DeadBolt] set_partner_tier', error);
+        return { success: false, error: friendlyError(error, 'Tier update failed') };
+    }
+};
+
+/** Admin-only: close the tier PDA so the partner falls back to the global default rate. */
+export const clearPartnerTier = async (provider: AnchorProvider, partnerWallet: string): Promise<TxResult> => {
+    const admin = provider.publicKey;
+    if (!admin) return { success: false, error: 'Wallet not connected' };
+    const partner = parsePartner(partnerWallet);
+    if (!partner) return { success: false, error: 'Invalid partner address' };
+    try {
+        const builder = programFor(provider)
+            .methods.clearPartnerTier(partner)
+            .accountsPartial({ admin, config: CONFIG, partnerTier: derivePartnerTierPda(partner) });
+        return { success: true, data: { signature: await sendChecked(provider, builder) } };
+    } catch (error) {
+        console.error('[DeadBolt] clear_partner_tier', error);
+        return { success: false, error: friendlyError(error, 'Tier reset failed') };
+    }
+};
+
+/** Effective commission for a partner: active custom tier, else the global default. */
+export const effectiveBps = (partner: string, tiers: PartnerTierData[], defaultBps: number) => {
+    const t = tiers.find((x) => x.partnerWallet === partner && x.isActive);
+    return { bps: t ? t.customBps : defaultBps, custom: !!t };
+};

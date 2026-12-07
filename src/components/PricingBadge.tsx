@@ -10,7 +10,9 @@ const PricingBadge = ({ annualFeeSol = DEFAULT_ANNUAL_FEE_SOL }: Props) => (
         <span className="h-1 w-1 rounded-full bg-border-strong" />
         <span className="text-foreground/80">Auto-renewed from vault balance</span>
         <span className="h-1 w-1 rounded-full bg-border-strong" />
-        <span className="text-foreground/80">{RESCUE_FEE_PCT}% emergency rescue fee</span>
+        <span className="text-foreground/80">{RESCUE_FEE_PCT}% Kill Switch / Claim fee</span>
+        <span className="h-1 w-1 rounded-full bg-border-strong" />
+        <span className="text-foreground/80">Locked for life · up to 10 SOL per V1 vault</span>
     </div>
 );
 
