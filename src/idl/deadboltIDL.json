@@ -537,6 +537,14 @@
         {
           "name": "initial_deposit_lamports",
           "type": "u64"
+        },
+        {
+          "name": "max_annual_fee_lamports",
+          "type": "u64"
+        },
+        {
+          "name": "max_rescue_fee_bps",
+          "type": "u16"
         }
       ]
     },
@@ -1500,6 +1508,9 @@
           }
         },
         {
+          "name": "recipient_owner"
+        },
+        {
           "name": "recipient_token_account",
           "writable": true
         },
@@ -1510,6 +1521,10 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
         }
       ],
       "args": []
@@ -2037,6 +2052,11 @@
       "code": 6015,
       "name": "VaultIdRetired",
       "msg": "This vault ID was closed and cannot be reused"
+    },
+    {
+      "code": 6016,
+      "name": "FeeSlippageExceeded",
+      "msg": "Fee slippage exceeded configured max bounds"
     }
   ],
   "types": [

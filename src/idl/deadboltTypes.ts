@@ -543,6 +543,14 @@ export type Workspace = {
         {
           "name": "initialDepositLamports",
           "type": "u64"
+        },
+        {
+          "name": "maxAnnualFeeLamports",
+          "type": "u64"
+        },
+        {
+          "name": "maxRescueFeeBps",
+          "type": "u16"
         }
       ]
     },
@@ -1506,6 +1514,9 @@ export type Workspace = {
           }
         },
         {
+          "name": "recipientOwner"
+        },
+        {
           "name": "recipientTokenAccount",
           "writable": true
         },
@@ -1516,6 +1527,10 @@ export type Workspace = {
         {
           "name": "tokenProgram",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associatedTokenProgram",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
         }
       ],
       "args": []
@@ -2043,6 +2058,11 @@ export type Workspace = {
       "code": 6015,
       "name": "vaultIdRetired",
       "msg": "This vault ID was closed and cannot be reused"
+    },
+    {
+      "code": 6016,
+      "name": "feeSlippageExceeded",
+      "msg": "Fee slippage exceeded configured max bounds"
     }
   ],
   "types": [

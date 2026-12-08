@@ -10,7 +10,12 @@
  * are then swept with the manual "Sweep" fallback on the vault card.
  */
 import { AnchorProvider, Program } from '@coral-xyz/anchor';
-import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from '@solana/spl-token';
+import {
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+    TOKEN_PROGRAM_ID,
+    createAssociatedTokenAccountIdempotentInstruction,
+    getAssociatedTokenAddressSync,
+} from '@solana/spl-token';
 import {
     PACKET_DATA_SIZE,
     PublicKey,
@@ -120,9 +125,11 @@ const tokenGroups = async (
                     vault,
                     mint,
                     vaultTokenAccount: getAssociatedTokenAddressSync(mint, vault, true),
+                    recipientOwner: recipient,
                     recipientTokenAccount: recipientAta,
                     treasuryTokenAccount: treasuryAta,
                     tokenProgram: TOKEN_PROGRAM_ID,
+                    associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
                 })
                 .instruction(),
         );

@@ -238,6 +238,8 @@ export const DeadBoltProvider = ({ children }: { children: ReactNode }) => {
                     partnerWallet: input.partnerWallet,
                     timeoutSeconds: input.timeoutSeconds,
                     initialDepositSol: input.initialDepositSol,
+                    annualFeeLamports: input.annualFeeLamports,
+                    rescueFeeBps: input.rescueFeeBps,
                 }),
             "Couldn't create vault",
             { action: 'create_vault', amountSol: input.initialDepositSol }),

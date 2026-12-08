@@ -109,6 +109,8 @@ const CreateVaultForm = ({ onCreated }: { onCreated: () => void }) => {
             timeoutSeconds: testMinute && IS_TEST_CLUSTER ? TEST_TIMEOUT_SECONDS : Number(days) * SECONDS_PER_DAY,
             initialDepositSol: dep,
             partnerWallet: effectiveRef,
+            annualFeeLamports: config?.annualFeeLamports ?? 150_000_000,
+            rescueFeeBps: config?.rescueFeeBps ?? 50,
         });
         if (ok) {
             setBackup('');

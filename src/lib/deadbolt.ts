@@ -82,6 +82,8 @@ export interface CreateVaultParams {
     partnerWallet?: string | null;
     timeoutSeconds: number;
     initialDepositSol: number;
+    annualFeeLamports: number;
+    rescueFeeBps: number;
 }
 
 export interface SDKResult<T> {
@@ -329,10 +331,10 @@ export class DeadBoltSDK {
     }
 
     /**
-     * PartnerTier PDA ["partner", partner]; may be empty (program uses config.partner_bps).
+     * PartnerTier PDA ["partner", config, partner]; may be empty (program uses config.partner_bps).
      */
-    derivePartnerTier(partner: PublicKey): PublicKey {
-        return this.getPDA(['partner', partner])[0];
+    derivePartnerTier(partner: PublicKey, config: PublicKey = this.configAddress): PublicKey {
+        return this.getPDA(['partner', config, partner])[0];
     }
 
     /* ----------------------------- getters ---------------------------- */
@@ -765,6 +767,8 @@ export class DeadBoltSDK {
                     partner,
                     this.safeBN(params.timeoutSeconds),
                     this.solToLamports(params.initialDepositSol),
+                    this.safeBN(params.annualFeeLamports),
+                    params.rescueFeeBps,
                 )
                 .accountsPartial({
                     owner,
@@ -977,9 +981,11 @@ export class DeadBoltSDK {
                     vault: vaultAddress,
                     mint,
                     vaultTokenAccount: getAssociatedTokenAddressSync(mint, vaultAddress, true),
+                    recipientOwner: recipient,
                     recipientTokenAccount: recipientAta,
                     treasuryTokenAccount: treasuryAta,
                     tokenProgram: TOKEN_PROGRAM_ID,
+                    associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
                 })
                 .instruction();
 

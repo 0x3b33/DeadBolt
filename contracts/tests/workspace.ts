@@ -136,10 +136,10 @@ describe("deadbolt vault", () => {
     return pda;
   }
 
-  async function tierFor(partnerAddr: Address): Promise<Address> {
+  async function tierFor(partnerAddr: Address, config: Address = configPDA): Promise<Address> {
     const [pda] = await getProgramDerivedAddress({
       programAddress,
-      seeds: [new TextEncoder().encode("partner"), addressCodec.encode(partnerAddr)],
+      seeds: [new TextEncoder().encode("partner"), addressCodec.encode(config), addressCodec.encode(partnerAddr)],
     });
     return pda;
   }
@@ -171,6 +171,17 @@ describe("deadbolt vault", () => {
     };
   }
 
+  function assignOwnerIx(account: Signer, owner: Address) {
+    const data = Buffer.alloc(36);
+    data.writeUInt32LE(1, 0);
+    data.set(addressCodec.encode(owner), 4);
+    return {
+      programAddress: SYSTEM_PROGRAM,
+      accounts: [ws(account)],
+      data,
+    };
+  }
+
   interface VaultSetup {
     owner: Signer;
     backup: Signer;
@@ -190,18 +201,26 @@ describe("deadbolt vault", () => {
     partnerWallet: Address | null,
     timeout: number,
     deposit: bigint,
-    partnerAccount?: Address
+    partnerAccount?: Address,
+    opts?: {
+      config?: Address;
+      platformTreasury?: Address;
+      maxAnnualFeeLamports?: bigint;
+      maxRescueFeeBps?: number;
+    }
   ) {
+    const config = opts?.config ?? configPDA;
+    const platformTreasury = opts?.platformTreasury ?? admin.address;
     const partnerAcc = partnerAccount ?? partnerWallet ?? admin.address;
-    const tier = await tierFor(partnerAcc);
+    const tier = await tierFor(partnerAcc, config);
     const closedMarker = await closedFor(vault);
     return {
       programAddress,
       accounts: [
         ws(owner),
-        r(configPDA),
+        r(config),
         w(vault),
-        w(admin.address),
+        w(platformTreasury),
         w(partnerAcc),
         r(SYSTEM_PROGRAM),
         r(tier),
@@ -214,6 +233,8 @@ describe("deadbolt vault", () => {
         partner_wallet: partnerWallet ? new PublicKey(partnerWallet) : null,
         timeout_seconds: new BN(timeout),
         initial_deposit_lamports: new BN(deposit.toString()),
+        max_annual_fee_lamports: new BN((opts?.maxAnnualFeeLamports ?? 1_000_000_000n).toString()),
+        max_rescue_fee_bps: opts?.maxRescueFeeBps ?? 500,
       }),
     };
   }
@@ -227,7 +248,7 @@ describe("deadbolt vault", () => {
     const id = vaultCounter++;
     const vault = await vaultFor(owner.address, id);
     const partnerKey = opts.partnerAddr ?? (opts.partner ? partner.address : null);
-    const tier = await tierFor(partnerKey ?? admin.address);
+    const tier = await tierFor(partnerKey ?? admin.address, configPDA);
     await sendIx(
       await createVaultIx(
         owner,
@@ -377,11 +398,11 @@ describe("deadbolt vault", () => {
       const cfg = await configFor(otherAdmin.address);
       await sendIx(initConfigIx(otherAdmin, cfg, ANNUAL_FEE, 3000), otherAdmin);
       const stranger = await funded(1n);
-      const newTreasury = await generateKeyPairSigner();
+      const newTreasury = await funded(1n);
 
       const updateIx = (signer: Signer) => ({
         programAddress,
-        accounts: [w(cfg), rs(signer)],
+        accounts: [w(cfg), rs(signer), r(newTreasury.address)],
         data: coder.instruction.encode("update_config", {
           new_treasury: new PublicKey(newTreasury.address),
           annual_fee_lamports: new BN(200_000_000),
@@ -398,6 +419,46 @@ describe("deadbolt vault", () => {
       expect(decoded.annual_fee_lamports.toString()).to.equal("200000000");
       expect(Number(decoded.partner_bps)).to.equal(2000);
       expect(toAddressString(decoded.admin)).to.equal(otherAdmin.address);
+    });
+
+    it("rejects initialize_config when authority is program-owned", async () => {
+      const authority = await funded(5n);
+      const cfg = await configFor(authority.address);
+      await sendIx(assignOwnerIx(authority, programAddress), authority);
+      await expectFailure(initConfigIx(authority, cfg, ANNUAL_FEE, 2000), authority, "InvalidWallet");
+    });
+
+    it("rejects update_config treasury set to a vault PDA", async () => {
+      const v = await setupVault({ deposit: SOL });
+      const ix = {
+        programAddress,
+        accounts: [w(configPDA), rs(admin), r(v.vault)],
+        data: coder.instruction.encode("update_config", {
+          new_treasury: new PublicKey(v.vault),
+          annual_fee_lamports: null,
+          partner_bps: null,
+          new_admin: null,
+          rescue_fee_bps: null,
+        }),
+      };
+      await expectFailure(ix, admin, "InvalidWallet");
+    });
+
+    it("rejects update_config treasury set to a program-owned account", async () => {
+      const rogueTreasury = await funded(5n);
+      await sendIx(assignOwnerIx(rogueTreasury, programAddress), rogueTreasury);
+      const ix = {
+        programAddress,
+        accounts: [w(configPDA), rs(admin), r(rogueTreasury.address)],
+        data: coder.instruction.encode("update_config", {
+          new_treasury: new PublicKey(rogueTreasury.address),
+          annual_fee_lamports: null,
+          partner_bps: null,
+          new_admin: null,
+          rescue_fee_bps: null,
+        }),
+      };
+      await expectFailure(ix, admin, "InvalidWallet");
     });
 
     it("updates rescue_fee_bps up to 500 and rejects 501", async () => {
@@ -424,18 +485,24 @@ describe("deadbolt vault", () => {
   });
 
   describe("partner tiers", () => {
-    const setTierIx = (signer: Signer, tier: Address, partnerWallet: Address, bps: number) => ({
+    const setTierIx = (
+      signer: Signer,
+      tier: Address,
+      partnerWallet: Address,
+      bps: number,
+      config: Address = configPDA
+    ) => ({
       programAddress,
-      accounts: [r(configPDA), w(tier), ws(signer), r(SYSTEM_PROGRAM)],
+      accounts: [r(config), w(tier), ws(signer), r(SYSTEM_PROGRAM)],
       data: coder.instruction.encode("set_partner_tier", {
         partner_wallet: new PublicKey(partnerWallet),
         custom_bps: bps,
       }),
     });
 
-    const clearTierIx = (signer: Signer, tier: Address, partnerWallet: Address) => ({
+    const clearTierIx = (signer: Signer, tier: Address, partnerWallet: Address, config: Address = configPDA) => ({
       programAddress,
-      accounts: [r(configPDA), w(tier), ws(signer)],
+      accounts: [r(config), w(tier), ws(signer)],
       data: coder.instruction.encode("clear_partner_tier", {
         partner_wallet: new PublicKey(partnerWallet),
       }),
@@ -512,6 +579,47 @@ describe("deadbolt vault", () => {
       const ix = await createVaultIx(owner, vault, 5555, b.address, s.address, p.address, DAY, 0n);
       ix.accounts[6] = r(await tierFor(other.address));
       await expectFailure(ix, owner, "ConstraintSeeds");
+    });
+
+    it("scopes partner tiers per config so one config cannot use or overwrite another config tier", async () => {
+      const partnerWallet = await funded(1n);
+      const adminA = await funded(5n);
+      const adminB = await funded(5n);
+      const cfgA = await configFor(adminA.address);
+      const cfgB = await configFor(adminB.address);
+      await sendIx(initConfigIx(adminA, cfgA, ANNUAL_FEE, 1000), adminA);
+      await sendIx(initConfigIx(adminB, cfgB, ANNUAL_FEE, 3000), adminB);
+
+      const tierA = await tierFor(partnerWallet.address, cfgA);
+      await sendIx(setTierIx(adminA, tierA, partnerWallet.address, 4500, cfgA), adminA);
+
+      const owner = await funded();
+      const backup = await funded(1n);
+      const safe = await funded(1n);
+      const vault = await vaultFor(owner.address, 8080);
+      const partnerBefore = bal(partnerWallet.address);
+      const treasuryBefore = bal(adminB.address);
+      await sendIx(
+        await createVaultIx(
+          owner,
+          vault,
+          8080,
+          backup.address,
+          safe.address,
+          partnerWallet.address,
+          DAY,
+          0n,
+          undefined,
+          { config: cfgB, platformTreasury: adminB.address, maxAnnualFeeLamports: ANNUAL_FEE, maxRescueFeeBps: 50 }
+        ),
+        owner
+      );
+      const expectedPartnerShare = (ANNUAL_FEE * 3000n) / 10000n;
+      const expectedTreasuryShare = ANNUAL_FEE - expectedPartnerShare;
+      expect(bal(partnerWallet.address) - partnerBefore).to.equal(expectedPartnerShare);
+      expect(bal(adminB.address) - treasuryBefore).to.equal(expectedTreasuryShare);
+
+      await expectFailure(clearTierIx(adminB, tierA, partnerWallet.address, cfgB), adminB, "ConstraintSeeds");
     });
   });
 
@@ -612,6 +720,88 @@ describe("deadbolt vault", () => {
         owner,
         "InvalidFeeRecipient"
       );
+    });
+
+    it("rejects create_vault when annual fee exceeds max_annual_fee_lamports", async () => {
+      const owner = await funded();
+      const b = await generateKeyPairSigner();
+      const s = await generateKeyPairSigner();
+      const vault = await vaultFor(owner.address, 7772);
+      await expectFailure(
+        await createVaultIx(owner, vault, 7772, b.address, s.address, null, DAY, 0n, undefined, {
+          maxAnnualFeeLamports: ANNUAL_FEE - 1n,
+          maxRescueFeeBps: 50,
+        }),
+        owner,
+        "FeeSlippageExceeded"
+      );
+    });
+
+    it("rejects create_vault when rescue fee exceeds max_rescue_fee_bps", async () => {
+      const owner = await funded();
+      const b = await generateKeyPairSigner();
+      const s = await generateKeyPairSigner();
+      const vault = await vaultFor(owner.address, 7773);
+      await expectFailure(
+        await createVaultIx(owner, vault, 7773, b.address, s.address, null, DAY, 0n, undefined, {
+          maxAnnualFeeLamports: ANNUAL_FEE,
+          maxRescueFeeBps: 49,
+        }),
+        owner,
+        "FeeSlippageExceeded"
+      );
+    });
+
+    it("handles sub-rent fee dust for zero-lamport recipients without failing", async () => {
+      const cfgAdmin = await funded(5n);
+      const cfg = await configFor(cfgAdmin.address);
+      await sendIx(initConfigIx(cfgAdmin, cfg, 2n, 5000), cfgAdmin);
+
+      const zeroTreasury = await generateKeyPairSigner();
+      const setTreasuryIx = {
+        programAddress,
+        accounts: [w(cfg), rs(cfgAdmin), r(zeroTreasury.address)],
+        data: coder.instruction.encode("update_config", {
+          new_treasury: new PublicKey(zeroTreasury.address),
+          annual_fee_lamports: null,
+          partner_bps: null,
+          new_admin: null,
+          rescue_fee_bps: null,
+        }),
+      };
+      await sendIx(setTreasuryIx, cfgAdmin);
+
+      const owner = await funded();
+      const backup = await funded(1n);
+      const safe = await funded(1n);
+      const zeroPartner = await generateKeyPairSigner();
+      const vault = await vaultFor(owner.address, 7774);
+
+      await sendIx(
+        await createVaultIx(
+          owner,
+          vault,
+          7774,
+          backup.address,
+          safe.address,
+          zeroPartner.address,
+          DAY,
+          0n,
+          undefined,
+          {
+            config: cfg,
+            platformTreasury: zeroTreasury.address,
+            maxAnnualFeeLamports: 2n,
+            maxRescueFeeBps: 50,
+          }
+        ),
+        owner
+      );
+
+      const created = fetchAccount("Vault", vault);
+      expect(created.locked_annual_fee.toString()).to.equal("2");
+      expect(bal(zeroTreasury.address)).to.equal(0n);
+      expect(bal(zeroPartner.address)).to.equal(0n);
     });
   });
 
@@ -716,14 +906,60 @@ describe("deadbolt vault", () => {
       expect(bal(admin.address) - tBefore).to.equal(105_000_000n);
     });
 
-    it("skips renewal silently when vault balance is insufficient", async () => {
+    it("check-in charges all elapsed annual periods when multiple years are overdue", async () => {
+      const v = await setupVault({ partner: true, deposit: 5n * SOL });
+      const vBefore = fetchAccount("Vault", v.vault);
+      advance(366 * DAY * 2);
+      const vaultBal = bal(v.vault);
+      const tBefore = bal(admin.address);
+      const pBefore = bal(partner.address);
+      await sendIx(checkInIx(v.owner, v), v.owner);
+      const after = fetchAccount("Vault", v.vault);
+      expect(after.paid_until.toNumber()).to.equal(vBefore.paid_until.toNumber() + 2 * 365 * DAY);
+      expect(vaultBal - bal(v.vault)).to.equal(2n * ANNUAL_FEE);
+      expect(bal(partner.address) - pBefore).to.equal(90_000_000n);
+      expect(bal(admin.address) - tBefore).to.equal(210_000_000n);
+    });
+
+    it("owner_withdraw collects overdue renewal fees before SOL withdrawal", async () => {
+      const v = await setupVault({ partner: true, deposit: 3n * SOL });
+      advance(366 * DAY);
+      const amount = SOL;
+      const vaultBal = bal(v.vault);
+      const safeBefore = bal(v.safe.address);
+      const tBefore = bal(admin.address);
+      const pBefore = bal(partner.address);
+
+      await sendIx(withdrawIx(v.owner, v, amount), v.owner);
+
+      const after = fetchAccount("Vault", v.vault);
+      expect(after.last_check_in.toNumber()).to.equal(now());
+      expect(vaultBal - bal(v.vault)).to.equal(ANNUAL_FEE + amount);
+      expect(bal(v.safe.address) - safeBefore).to.equal(amount);
+      expect(bal(partner.address) - pBefore).to.equal(45_000_000n);
+      expect(bal(admin.address) - tBefore).to.equal(105_000_000n);
+    });
+
+    it("rejects overdue check-in when accrued renewal fees cannot be paid", async () => {
       const v = await setupVault({ deposit: 0n });
       const vBefore = fetchAccount("Vault", v.vault);
       advance(366 * DAY);
-      await sendIx(checkInIx(v.owner, v), v.owner);
+      await expectFailure(checkInIx(v.owner, v), v.owner, "InsufficientVaultBalance");
       const after = fetchAccount("Vault", v.vault);
       expect(after.paid_until.toNumber()).to.equal(vBefore.paid_until.toNumber());
-      expect(after.last_check_in.toNumber()).to.equal(now());
+      expect(after.last_check_in.toNumber()).to.equal(vBefore.last_check_in.toNumber());
+    });
+
+    it("rejects overdue owner_withdraw when accrued renewal fees cannot be paid", async () => {
+      const v = await setupVault({ deposit: 0n });
+      const before = fetchAccount("Vault", v.vault);
+      const safeBefore = bal(v.safe.address);
+      advance(366 * DAY);
+      await expectFailure(withdrawIx(v.owner, v, 1n), v.owner, "InsufficientVaultBalance");
+      const after = fetchAccount("Vault", v.vault);
+      expect(after.last_check_in.toNumber()).to.equal(before.last_check_in.toNumber());
+      expect(after.paid_until.toNumber()).to.equal(before.paid_until.toNumber());
+      expect(bal(v.safe.address)).to.equal(safeBefore);
     });
   });
 
@@ -814,6 +1050,32 @@ describe("deadbolt vault", () => {
         accounts: [ws(payer), w(ata), r(owner), r(mint.address), r(SYSTEM_PROGRAM), r(TOKEN_PROGRAM)],
         data: new Uint8Array([1]),
       };
+    }
+
+    async function createNonAtaTokenAccount(payer: Signer, owner: Address): Promise<Address> {
+      const tokenAccount = await generateKeyPairSigner();
+      const space = 165n;
+      const rent = BigInt(svm.minimumBalanceForRentExemption(space));
+      const createData = new Uint8Array(4 + 8 + 8 + 32);
+      createData.set([0, 0, 0, 0], 0);
+      createData.set(u64le(rent), 4);
+      createData.set(u64le(space), 12);
+      createData.set(addressCodec.encode(TOKEN_PROGRAM), 20);
+      const createIx = {
+        programAddress: SYSTEM_PROGRAM,
+        accounts: [ws(payer), ws(tokenAccount)],
+        data: createData,
+      };
+      const initData = new Uint8Array(1 + 32);
+      initData[0] = 18;
+      initData.set(addressCodec.encode(owner), 1);
+      const initIx = {
+        programAddress: TOKEN_PROGRAM,
+        accounts: [w(tokenAccount.address), r(mint.address)],
+        data: initData,
+      };
+      await sendIx([createIx, initIx], payer);
+      return tokenAccount.address;
     }
 
     function tokenAmount(a: Address): bigint {
@@ -943,7 +1205,7 @@ describe("deadbolt vault", () => {
       await sendIx(await depositTokenIx(v.owner, ownerAta, v, 1_000_000n), v.owner);
       const vaultAta = await ataFor(v.vault, mint.address);
 
-      const sweepIx = (recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
+      const sweepIx = (recipientOwner: Address, recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
         programAddress,
         accounts: [
           rs(caller),
@@ -951,9 +1213,11 @@ describe("deadbolt vault", () => {
           r(v.vault),
           r(mint.address),
           w(vaultAta),
+          r(recipientOwner),
           w(recipientAta),
           w(treasuryAta),
           r(TOKEN_PROGRAM),
+          r(ATA_PROGRAM),
         ],
         data: coder.instruction.encode("sweep_tokens", {}),
       });
@@ -966,7 +1230,7 @@ describe("deadbolt vault", () => {
         caller
       );
 
-      await expectFailure(sweepIx(safeAta, treasuryAta, caller), caller, "VaultStillActive");
+      await expectFailure(sweepIx(v.safe.address, safeAta, treasuryAta, caller), caller, "VaultStillActive");
 
       await sendIx(
         {
@@ -978,7 +1242,7 @@ describe("deadbolt vault", () => {
       );
 
       const tBefore = tokenAmount(treasuryAta);
-      await sendIx(sweepIx(safeAta, treasuryAta, v.owner), v.owner);
+      await sendIx(sweepIx(v.safe.address, safeAta, treasuryAta, v.owner), v.owner);
       expect(tokenAmount(vaultAta)).to.equal(0n);
       expect(tokenAmount(safeAta)).to.equal(995_000n);
       expect(tokenAmount(treasuryAta) - tBefore).to.equal(5_000n);
@@ -989,7 +1253,7 @@ describe("deadbolt vault", () => {
       const ownerAta = await fundTokens(v.owner, 50_000n);
       await sendIx(await depositTokenIx(v.owner, ownerAta, v, 50_000n), v.owner);
       const vaultAta = await ataFor(v.vault, mint.address);
-      const sweepIx = (recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
+      const sweepIx = (recipientOwner: Address, recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
         programAddress,
         accounts: [
           rs(caller),
@@ -997,9 +1261,11 @@ describe("deadbolt vault", () => {
           r(v.vault),
           r(mint.address),
           w(vaultAta),
+          r(recipientOwner),
           w(recipientAta),
           w(treasuryAta),
           r(TOKEN_PROGRAM),
+          r(ATA_PROGRAM),
         ],
         data: coder.instruction.encode("sweep_tokens", {}),
       });
@@ -1021,7 +1287,7 @@ describe("deadbolt vault", () => {
         stranger
       );
 
-      await expectFailure(sweepIx(safeAta, treasuryAta, stranger), stranger, "Unauthorized");
+      await expectFailure(sweepIx(v.safe.address, safeAta, treasuryAta, stranger), stranger, "Unauthorized");
     });
 
     it("allows safe wallet to call sweep_tokens", async () => {
@@ -1029,7 +1295,7 @@ describe("deadbolt vault", () => {
       const ownerAta = await fundTokens(v.owner, 75_000n);
       await sendIx(await depositTokenIx(v.owner, ownerAta, v, 75_000n), v.owner);
       const vaultAta = await ataFor(v.vault, mint.address);
-      const sweepIx = (recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
+      const sweepIx = (recipientOwner: Address, recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
         programAddress,
         accounts: [
           rs(caller),
@@ -1037,9 +1303,11 @@ describe("deadbolt vault", () => {
           r(v.vault),
           r(mint.address),
           w(vaultAta),
+          r(recipientOwner),
           w(recipientAta),
           w(treasuryAta),
           r(TOKEN_PROGRAM),
+          r(ATA_PROGRAM),
         ],
         data: coder.instruction.encode("sweep_tokens", {}),
       });
@@ -1060,7 +1328,7 @@ describe("deadbolt vault", () => {
         v.safe
       );
 
-      await sendIx(sweepIx(safeAta, treasuryAta, v.safe), v.safe);
+      await sendIx(sweepIx(v.safe.address, safeAta, treasuryAta, v.safe), v.safe);
       expect(tokenAmount(vaultAta)).to.equal(0n);
     });
 
@@ -1069,7 +1337,7 @@ describe("deadbolt vault", () => {
       const ownerAta = await fundTokens(v.owner, 80_000n);
       await sendIx(await depositTokenIx(v.owner, ownerAta, v, 80_000n), v.owner);
       const vaultAta = await ataFor(v.vault, mint.address);
-      const sweepIx = (recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
+      const sweepIx = (recipientOwner: Address, recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
         programAddress,
         accounts: [
           rs(caller),
@@ -1077,9 +1345,11 @@ describe("deadbolt vault", () => {
           r(v.vault),
           r(mint.address),
           w(vaultAta),
+          r(recipientOwner),
           w(recipientAta),
           w(treasuryAta),
           r(TOKEN_PROGRAM),
+          r(ATA_PROGRAM),
         ],
         data: coder.instruction.encode("sweep_tokens", {}),
       });
@@ -1100,7 +1370,7 @@ describe("deadbolt vault", () => {
         admin
       );
 
-      await sendIx(sweepIx(safeAta, treasuryAta, admin), admin);
+      await sendIx(sweepIx(v.safe.address, safeAta, treasuryAta, admin), admin);
       expect(tokenAmount(vaultAta)).to.equal(0n);
     });
 
@@ -1109,7 +1379,7 @@ describe("deadbolt vault", () => {
       const ownerAta = await fundTokens(v.owner, 90_000n);
       await sendIx(await depositTokenIx(v.owner, ownerAta, v, 90_000n), v.owner);
       const vaultAta = await ataFor(v.vault, mint.address);
-      const sweepIx = (recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
+      const sweepIx = (recipientOwner: Address, recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
         programAddress,
         accounts: [
           rs(caller),
@@ -1117,9 +1387,11 @@ describe("deadbolt vault", () => {
           r(v.vault),
           r(mint.address),
           w(vaultAta),
+          r(recipientOwner),
           w(recipientAta),
           w(treasuryAta),
           r(TOKEN_PROGRAM),
+          r(ATA_PROGRAM),
         ],
         data: coder.instruction.encode("sweep_tokens", {}),
       });
@@ -1142,7 +1414,102 @@ describe("deadbolt vault", () => {
         v.backup
       );
 
-      await sendIx(sweepIx(backupAta, treasuryAta, v.backup), v.backup);
+      await sendIx(sweepIx(v.backup.address, backupAta, treasuryAta, v.backup), v.backup);
+      expect(tokenAmount(vaultAta)).to.equal(0n);
+    });
+
+    it("allows permissionless sweep_tokens by third party once vault is expired and claimed", async () => {
+      const v = await setupVault({ deposit: SOL, timeout: DAY });
+      const ownerAta = await fundTokens(v.owner, 60_000n);
+      await sendIx(await depositTokenIx(v.owner, ownerAta, v, 60_000n), v.owner);
+      const vaultAta = await ataFor(v.vault, mint.address);
+      const sweepIx = (recipientOwner: Address, recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
+        programAddress,
+        accounts: [
+          rs(caller),
+          r(configPDA),
+          r(v.vault),
+          r(mint.address),
+          w(vaultAta),
+          r(recipientOwner),
+          w(recipientAta),
+          w(treasuryAta),
+          r(TOKEN_PROGRAM),
+          r(ATA_PROGRAM),
+        ],
+        data: coder.instruction.encode("sweep_tokens", {}),
+      });
+
+      advance(DAY + 10);
+      const trigger = await funded(1n);
+      await sendIx(
+        {
+          programAddress,
+          accounts: [rs(trigger), r(configPDA), w(v.vault), w(v.backup.address), w(admin.address)],
+          data: coder.instruction.encode("claim_expired_vault", {}),
+        },
+        trigger
+      );
+
+      const stranger = await funded(2n);
+      const backupAta = await ataFor(v.backup.address, mint.address);
+      const treasuryAta = await ataFor(admin.address, mint.address);
+      await sendIx(
+        [createAtaIx(stranger, v.backup.address, backupAta), createAtaIx(stranger, admin.address, treasuryAta)],
+        stranger
+      );
+
+      await sendIx(sweepIx(v.backup.address, backupAta, treasuryAta, stranger), stranger);
+      expect(tokenAmount(vaultAta)).to.equal(0n);
+    });
+
+    it("rejects sweep_tokens when recipient token account is not canonical ATA", async () => {
+      const v = await setupVault({ deposit: SOL, timeout: DAY });
+      const ownerAta = await fundTokens(v.owner, 55_000n);
+      await sendIx(await depositTokenIx(v.owner, ownerAta, v, 55_000n), v.owner);
+      const vaultAta = await ataFor(v.vault, mint.address);
+      const sweepIx = (recipientOwner: Address, recipientAta: Address, treasuryAta: Address, caller: Signer) => ({
+        programAddress,
+        accounts: [
+          rs(caller),
+          r(configPDA),
+          r(v.vault),
+          r(mint.address),
+          w(vaultAta),
+          r(recipientOwner),
+          w(recipientAta),
+          w(treasuryAta),
+          r(TOKEN_PROGRAM),
+          r(ATA_PROGRAM),
+        ],
+        data: coder.instruction.encode("sweep_tokens", {}),
+      });
+
+      advance(DAY + 10);
+      const trigger = await funded(1n);
+      await sendIx(
+        {
+          programAddress,
+          accounts: [rs(trigger), r(configPDA), w(v.vault), w(v.backup.address), w(admin.address)],
+          data: coder.instruction.encode("claim_expired_vault", {}),
+        },
+        trigger
+      );
+
+      const stranger = await funded(2n);
+      const backupAta = await ataFor(v.backup.address, mint.address);
+      const treasuryAta = await ataFor(admin.address, mint.address);
+      const nonCanonicalBackupToken = await createNonAtaTokenAccount(stranger, v.backup.address);
+      await sendIx(
+        [createAtaIx(stranger, v.backup.address, backupAta), createAtaIx(stranger, admin.address, treasuryAta)],
+        stranger
+      );
+
+      await expectAnyFailure(
+        sweepIx(v.backup.address, nonCanonicalBackupToken, treasuryAta, stranger),
+        stranger
+      );
+      await sendIx(sweepIx(v.backup.address, backupAta, treasuryAta, stranger), stranger);
       expect(tokenAmount(vaultAta)).to.equal(0n);
     });
 

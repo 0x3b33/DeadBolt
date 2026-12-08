@@ -40,4 +40,6 @@ export interface CreateVaultInput {
     timeoutSeconds: number;
     initialDepositSol: number;
     partnerWallet: string | null;
+    annualFeeLamports: number;
+    rescueFeeBps: number;
 }

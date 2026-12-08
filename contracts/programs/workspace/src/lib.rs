@@ -27,6 +27,7 @@ pub mod workspace {
         annual_fee_lamports: u64,
         partner_bps: u16,
     ) -> Result<()> {
+        require_system_wallet(&ctx.accounts.authority.to_account_info())?;
         require!(partner_bps <= 10_000, ErrorCode::InvalidBps);
         require!(
             annual_fee_lamports <= MAX_ANNUAL_FEE_LAMPORTS,
@@ -62,6 +63,12 @@ pub mod workspace {
         }
         if let Some(t) = new_treasury {
             require!(t != Pubkey::default(), ErrorCode::InvalidWallet);
+            let treasury_info = ctx
+                .remaining_accounts
+                .first()
+                .ok_or(error!(ErrorCode::InvalidWallet))?;
+            require!(treasury_info.key() == t, ErrorCode::InvalidWallet);
+            require_system_wallet(treasury_info)?;
         }
         if let Some(a) = new_admin {
             require!(a != Pubkey::default(), ErrorCode::InvalidWallet);
@@ -134,6 +141,8 @@ pub mod workspace {
         partner_wallet: Option<Pubkey>,
         timeout_seconds: i64,
         initial_deposit_lamports: u64,
+        max_annual_fee_lamports: u64,
+        max_rescue_fee_bps: u16,
     ) -> Result<()> {
         let owner_key = ctx.accounts.owner.key();
         let config = &ctx.accounts.config;
@@ -169,27 +178,53 @@ pub mod workspace {
             ctx.accounts.partner.key() == partner_wallet.unwrap_or(config.platform_treasury),
             ErrorCode::InvalidFeeRecipient
         );
+        require!(
+            config.annual_fee_lamports <= max_annual_fee_lamports,
+            ErrorCode::FeeSlippageExceeded
+        );
+        require!(
+            config.rescue_fee_bps <= max_rescue_fee_bps,
+            ErrorCode::FeeSlippageExceeded
+        );
 
         let fee = config.annual_fee_lamports;
         let rescue_bps = config.rescue_fee_bps;
-        let bps = effective_partner_bps(config, &ctx.accounts.partner_tier.to_account_info())?;
-        let (partner_share, treasury_share) = split_fee(fee, bps, partner_wallet.is_some())?;
+        let bps = effective_partner_bps(
+            config,
+            ctx.accounts.config.key(),
+            ctx.accounts.partner.key(),
+            &ctx.accounts.partner_tier.to_account_info(),
+        )?;
+        let (partner_share, mut treasury_share) = split_fee(fee, bps, partner_wallet.is_some())?;
+        let mut fee_paid = 0u64;
 
         if partner_share > 0 {
-            system_transfer(
+            let partner_paid = system_transfer_or_skip_subrent(
                 &ctx.accounts.system_program,
                 ctx.accounts.owner.to_account_info(),
                 ctx.accounts.partner.to_account_info(),
                 partner_share,
             )?;
+            fee_paid = fee_paid
+                .checked_add(partner_paid)
+                .ok_or(ErrorCode::MathOverflow)?;
+            let partner_dust = partner_share
+                .checked_sub(partner_paid)
+                .ok_or(ErrorCode::MathOverflow)?;
+            treasury_share = treasury_share
+                .checked_add(partner_dust)
+                .ok_or(ErrorCode::MathOverflow)?;
         }
         if treasury_share > 0 {
-            system_transfer(
+            let treasury_paid = system_transfer_or_skip_subrent(
                 &ctx.accounts.system_program,
                 ctx.accounts.owner.to_account_info(),
                 ctx.accounts.platform_treasury.to_account_info(),
                 treasury_share,
             )?;
+            fee_paid = fee_paid
+                .checked_add(treasury_paid)
+                .ok_or(ErrorCode::MathOverflow)?;
         }
         if initial_deposit_lamports > 0 {
             system_transfer(
@@ -228,7 +263,7 @@ pub mod workspace {
             safe_wallet,
             partner_wallet,
             timeout_seconds,
-            fee_paid: fee,
+            fee_paid,
             initial_deposit: initial_deposit_lamports,
             paid_until: vault.paid_until,
         });
@@ -259,6 +294,8 @@ pub mod workspace {
         if is_owner {
             let bps = effective_partner_bps(
                 &ctx.accounts.config,
+                ctx.accounts.config.key(),
+                ctx.accounts.partner.key(),
                 &ctx.accounts.partner_tier.to_account_info(),
             )?;
             ctx.accounts.vault.last_check_in = now;
@@ -285,6 +322,8 @@ pub mod workspace {
         let now = Clock::get()?.unix_timestamp;
         let bps = effective_partner_bps(
             &ctx.accounts.config,
+            ctx.accounts.config.key(),
+            ctx.accounts.partner.key(),
             &ctx.accounts.partner_tier.to_account_info(),
         )?;
 
@@ -322,9 +361,10 @@ pub mod workspace {
         let now = Clock::get()?.unix_timestamp;
         let bps = effective_partner_bps(
             &ctx.accounts.config,
+            ctx.accounts.config.key(),
+            ctx.accounts.partner.key(),
             &ctx.accounts.partner_tier.to_account_info(),
         )?;
-        ctx.accounts.vault.last_check_in = now;
 
         process_renewal(
             &mut ctx.accounts.vault,
@@ -333,6 +373,7 @@ pub mod workspace {
             now,
             bps,
         )?;
+        ctx.accounts.vault.last_check_in = now;
 
         emit!(CheckedIn {
             vault: ctx.accounts.vault.key(),
@@ -495,6 +536,24 @@ pub mod workspace {
     }
 
     pub fn sweep_tokens(ctx: Context<SweepTokens>) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let deadline = ctx
+            .accounts
+            .vault
+            .last_check_in
+            .checked_add(ctx.accounts.vault.timeout_seconds)
+            .ok_or(ErrorCode::MathOverflow)?;
+        let is_expired = now >= deadline;
+        if !is_expired {
+            require!(
+                ctx.accounts.caller.key() == ctx.accounts.vault.owner
+                    || ctx.accounts.caller.key() == ctx.accounts.vault.safe_wallet
+                    || ctx.accounts.caller.key() == ctx.accounts.vault.backup_wallet
+                    || ctx.accounts.caller.key() == ctx.accounts.config.admin,
+                ErrorCode::Unauthorized
+            );
+        }
+
         let total = ctx.accounts.vault_token_account.amount;
         require!(total > 0, ErrorCode::InvalidAmount);
         let fee = bps_of(total, ctx.accounts.vault.locked_rescue_fee_bps)?;
@@ -541,7 +600,7 @@ pub mod workspace {
         emit!(TokensSwept {
             vault: ctx.accounts.vault.key(),
             mint: ctx.accounts.mint.key(),
-            recipient: ctx.accounts.recipient_token_account.owner,
+            recipient: ctx.accounts.recipient_owner.key(),
             amount: rest,
             fee,
             swept_by: ctx.accounts.caller.key(),
@@ -637,8 +696,39 @@ fn system_transfer<'info>(
     )
 }
 
-fn effective_partner_bps(config: &Config, tier_info: &AccountInfo) -> Result<u16> {
-    if tier_info.owner == &crate::ID && tier_info.data_len() >= 8 + PartnerTier::LEN {
+fn system_transfer_or_skip_subrent<'info>(
+    system_program: &Program<'info, System>,
+    from: AccountInfo<'info>,
+    to: AccountInfo<'info>,
+    amount: u64,
+) -> Result<u64> {
+    if amount == 0 {
+        return Ok(0);
+    }
+    if to.lamports() == 0 {
+        let rent_min = Rent::get()?.minimum_balance(to.data_len());
+        if amount < rent_min {
+            return Ok(0);
+        }
+    }
+    system_transfer(system_program, from, to, amount)?;
+    Ok(amount)
+}
+
+fn effective_partner_bps(
+    config: &Config,
+    config_key: Pubkey,
+    partner_key: Pubkey,
+    tier_info: &AccountInfo,
+) -> Result<u16> {
+    let (expected_tier, _) = Pubkey::find_program_address(
+        &[b"partner", config_key.as_ref(), partner_key.as_ref()],
+        &crate::ID,
+    );
+    if tier_info.key() == expected_tier
+        && tier_info.owner == &crate::ID
+        && tier_info.data_len() >= 8 + PartnerTier::LEN
+    {
         let data = tier_info.try_borrow_data()?;
         let tier = PartnerTier::try_deserialize(&mut &data[..])?;
         if tier.is_active {
@@ -689,6 +779,12 @@ fn move_lamports(from: &AccountInfo, to: &AccountInfo, amount: u64) -> Result<()
     Ok(())
 }
 
+fn require_system_wallet(info: &AccountInfo) -> Result<()> {
+    require!(info.owner == &anchor_lang::system_program::ID, ErrorCode::InvalidWallet);
+    require!(info.data_is_empty(), ErrorCode::InvalidWallet);
+    Ok(())
+}
+
 fn process_renewal<'info>(
     vault: &mut Account<'info, Vault>,
     treasury: &AccountInfo<'info>,
@@ -699,32 +795,38 @@ fn process_renewal<'info>(
     if now <= vault.paid_until {
         return Ok(());
     }
+    let overdue = now
+        .checked_sub(vault.paid_until)
+        .ok_or(ErrorCode::MathOverflow)?;
+    let periods_due = overdue
+        .checked_add(SECONDS_PER_YEAR - 1)
+        .ok_or(ErrorCode::MathOverflow)?
+        .checked_div(SECONDS_PER_YEAR)
+        .ok_or(ErrorCode::MathOverflow)?;
+    let periods_due_u64 = u64::try_from(periods_due).map_err(|_| error!(ErrorCode::MathOverflow))?;
     let fee = vault.locked_annual_fee;
+    let total_fee = fee
+        .checked_mul(periods_due_u64)
+        .ok_or(ErrorCode::MathOverflow)?;
     let vault_info = vault.to_account_info();
     let spendable = spendable_lamports(&vault_info)?;
-    if spendable < fee {
-        return Ok(());
-    }
+    require!(spendable >= total_fee, ErrorCode::InsufficientVaultBalance);
 
-    let (partner_share, treasury_share) =
-        split_fee(fee, partner_bps, vault.partner_wallet.is_some())?;
+    let (partner_share, treasury_share) = split_fee(total_fee, partner_bps, vault.partner_wallet.is_some())?;
     move_lamports(&vault_info, partner, partner_share)?;
     move_lamports(&vault_info, treasury, treasury_share)?;
 
-    let extended = vault
-        .paid_until
-        .checked_add(SECONDS_PER_YEAR)
+    let extension = SECONDS_PER_YEAR
+        .checked_mul(periods_due)
         .ok_or(ErrorCode::MathOverflow)?;
-    vault.paid_until = if extended < now {
-        now.checked_add(SECONDS_PER_YEAR)
-            .ok_or(ErrorCode::MathOverflow)?
-    } else {
-        extended
-    };
+    vault.paid_until = vault
+        .paid_until
+        .checked_add(extension)
+        .ok_or(ErrorCode::MathOverflow)?;
 
     emit!(RenewalProcessed {
         vault: vault.key(),
-        fee,
+        fee: total_fee,
         partner_share,
         treasury_share,
         paid_until: vault.paid_until,
@@ -776,7 +878,7 @@ pub struct SetPartnerTier<'info> {
         init_if_needed,
         payer = admin,
         space = 8 + PartnerTier::LEN,
-        seeds = [b"partner", partner_wallet.as_ref()],
+        seeds = [b"partner", config.key().as_ref(), partner_wallet.as_ref()],
         bump
     )]
     pub partner_tier: Account<'info, PartnerTier>,
@@ -799,7 +901,7 @@ pub struct ClearPartnerTier<'info> {
 
     #[account(
         mut,
-        seeds = [b"partner", partner_wallet.as_ref()],
+        seeds = [b"partner", config.key().as_ref(), partner_wallet.as_ref()],
         bump = partner_tier.bump,
         close = admin
     )]
@@ -841,7 +943,7 @@ pub struct CreateVault<'info> {
     pub system_program: Program<'info, System>,
 
     /// CHECK: PDA derived from `partner`; read only if owned by this program.
-    #[account(seeds = [b"partner", partner.key().as_ref()], bump)]
+    #[account(seeds = [b"partner", config.key().as_ref(), partner.key().as_ref()], bump)]
     pub partner_tier: UncheckedAccount<'info>,
 
     /// CHECK: Tombstone PDA for this vault address; must not exist (vault_id was never closed).
@@ -880,7 +982,7 @@ pub struct Deposit<'info> {
     pub system_program: Program<'info, System>,
 
     /// CHECK: PDA derived from `partner`; read only if owned by this program.
-    #[account(seeds = [b"partner", partner.key().as_ref()], bump)]
+    #[account(seeds = [b"partner", config.key().as_ref(), partner.key().as_ref()], bump)]
     pub partner_tier: UncheckedAccount<'info>,
 }
 
@@ -920,7 +1022,7 @@ pub struct OwnerWithdraw<'info> {
     pub system_program: Program<'info, System>,
 
     /// CHECK: PDA derived from `partner`; read only if owned by this program.
-    #[account(seeds = [b"partner", partner.key().as_ref()], bump)]
+    #[account(seeds = [b"partner", config.key().as_ref(), partner.key().as_ref()], bump)]
     pub partner_tier: UncheckedAccount<'info>,
 }
 
@@ -953,7 +1055,7 @@ pub struct CheckIn<'info> {
     pub partner: UncheckedAccount<'info>,
 
     /// CHECK: PDA derived from `partner`; read only if owned by this program.
-    #[account(seeds = [b"partner", partner.key().as_ref()], bump)]
+    #[account(seeds = [b"partner", config.key().as_ref(), partner.key().as_ref()], bump)]
     pub partner_tier: UncheckedAccount<'info>,
 }
 
@@ -1094,12 +1196,6 @@ pub struct OwnerWithdrawToken<'info> {
 
 #[derive(Accounts)]
 pub struct SweepTokens<'info> {
-    #[account(
-        constraint = caller.key() == vault.owner
-            || caller.key() == vault.safe_wallet
-            || caller.key() == vault.backup_wallet
-            || caller.key() == config.admin @ ErrorCode::Unauthorized,
-    )]
     pub caller: Signer<'info>,
 
     #[account(
@@ -1126,10 +1222,16 @@ pub struct SweepTokens<'info> {
     )]
     pub vault_token_account: Box<Account<'info, TokenAccount>>,
 
+    /// CHECK: Validated against vault.swept_to; used as ATA authority.
+    #[account(
+        constraint = Some(recipient_owner.key()) == vault.swept_to @ ErrorCode::InvalidWallet
+    )]
+    pub recipient_owner: UncheckedAccount<'info>,
+
     #[account(
         mut,
-        token::mint = mint,
-        constraint = Some(recipient_token_account.owner) == vault.swept_to @ ErrorCode::InvalidWallet,
+        associated_token::mint = mint,
+        associated_token::authority = recipient_owner,
     )]
     pub recipient_token_account: Box<Account<'info, TokenAccount>>,
 
@@ -1141,6 +1243,7 @@ pub struct SweepTokens<'info> {
     pub treasury_token_account: Box<Account<'info, TokenAccount>>,
 
     pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
 }
 
 #[derive(Accounts)]
@@ -1391,4 +1494,6 @@ pub enum ErrorCode {
     TokenAccountNotEmpty,
     #[msg("This vault ID was closed and cannot be reused")]
     VaultIdRetired,
+    #[msg("Fee slippage exceeded configured max bounds")]
+    FeeSlippageExceeded,
 }

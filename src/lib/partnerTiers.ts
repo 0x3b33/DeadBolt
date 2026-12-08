@@ -6,7 +6,7 @@ import type { PartnerTierData } from './deadbolt';
 import { friendlyError } from './errors';
 
 /**
- * PartnerTier PDA helpers ("partner", partner_wallet). Kept out of deadbolt.ts so the main SDK
+ * PartnerTier PDA helpers ("partner", config, partner_wallet). Kept out of deadbolt.ts so the main SDK
  * stays small. A tier overrides config.partner_bps for every vault referred by that partner —
  * on create_vault and on every annual renewal. Partners never earn from rescue fees.
  */
@@ -16,8 +16,8 @@ const CONFIG = new PublicKey(configAddress);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const programFor = (provider: AnchorProvider) => new Program(IDL as any, provider);
 
-export const derivePartnerTierPda = (partner: PublicKey) =>
-    PublicKey.findProgramAddressSync([Buffer.from('partner'), partner.toBuffer()], PROGRAM_ID)[0];
+export const derivePartnerTierPda = (partner: PublicKey, config: PublicKey = CONFIG) =>
+    PublicKey.findProgramAddressSync([Buffer.from('partner'), config.toBuffer(), partner.toBuffer()], PROGRAM_ID)[0];
 
 /** All PartnerTier accounts on the program (single getProgramAccounts). */
 export const fetchPartnerTiers = async (connection: Connection): Promise<PartnerTierData[]> => {
@@ -67,7 +67,7 @@ export const setPartnerTier = async (provider: AnchorProvider, partnerWallet: st
     try {
         const builder = programFor(provider)
             .methods.setPartnerTier(partner, customBps)
-            .accountsPartial({ admin, config: CONFIG, partnerTier: derivePartnerTierPda(partner), systemProgram: SystemProgram.programId });
+            .accountsPartial({ admin, config: CONFIG, partnerTier: derivePartnerTierPda(partner, CONFIG), systemProgram: SystemProgram.programId });
         return { success: true, data: { signature: await sendChecked(provider, builder) } };
     } catch (error) {
         console.error('[DeadBolt] set_partner_tier', error);
@@ -84,7 +84,7 @@ export const clearPartnerTier = async (provider: AnchorProvider, partnerWallet: 
     try {
         const builder = programFor(provider)
             .methods.clearPartnerTier(partner)
-            .accountsPartial({ admin, config: CONFIG, partnerTier: derivePartnerTierPda(partner) });
+            .accountsPartial({ admin, config: CONFIG, partnerTier: derivePartnerTierPda(partner, CONFIG) });
         return { success: true, data: { signature: await sendChecked(provider, builder) } };
     } catch (error) {
         console.error('[DeadBolt] clear_partner_tier', error);
