@@ -182,6 +182,17 @@ describe("deadbolt vault", () => {
     };
   }
 
+  function transferLamportsIx(from: Signer, to: Address, amount: bigint) {
+    const data = Buffer.alloc(12);
+    data.writeUInt32LE(2, 0);
+    data.writeBigUInt64LE(amount, 4);
+    return {
+      programAddress: SYSTEM_PROGRAM,
+      accounts: [ws(from), w(to)],
+      data,
+    };
+  }
+
   interface VaultSetup {
     owner: Signer;
     backup: Signer;
@@ -294,6 +305,8 @@ describe("deadbolt vault", () => {
         r(configPDA),
         w(v.vault),
         w(safeOverride ?? v.safe.address),
+        ...feeAccounts(v),
+        r(v.tier),
         w(closedMarker),
         r(TOKEN_PROGRAM),
         r(SYSTEM_PROGRAM),
@@ -548,7 +561,7 @@ describe("deadbolt vault", () => {
       await sendIx(
         {
           programAddress,
-          accounts: [rs(v.owner), r(configPDA), w(v.vault), w(admin.address), w(p.address), r(v.tier)],
+          accounts: [ws(v.owner), r(configPDA), w(v.vault), w(admin.address), w(p.address), r(v.tier), r(SYSTEM_PROGRAM)],
           data: coder.instruction.encode("check_in", {}),
         },
         v.owner
@@ -828,7 +841,7 @@ describe("deadbolt vault", () => {
 
     const checkInIx = (signer: Signer, v: VaultSetup) => ({
       programAddress,
-      accounts: [rs(signer), r(configPDA), w(v.vault), ...feeAccounts(v), r(v.tier)],
+      accounts: [ws(signer), r(configPDA), w(v.vault), ...feeAccounts(v), r(v.tier), r(SYSTEM_PROGRAM)],
       data: coder.instruction.encode("check_in", {}),
     });
 
@@ -940,14 +953,35 @@ describe("deadbolt vault", () => {
       expect(bal(admin.address) - tBefore).to.equal(105_000_000n);
     });
 
-    it("rejects overdue check-in when accrued renewal fees cannot be paid", async () => {
+    it("overdue check-in tops up from owner when vault SOL is insufficient", async () => {
       const v = await setupVault({ deposit: 0n });
-      const vBefore = fetchAccount("Vault", v.vault);
+      const ownerBefore = bal(v.owner.address);
+      const tBefore = bal(admin.address);
+      advance(366 * DAY);
+      await sendIx(checkInIx(v.owner, v), v.owner);
+      const after = fetchAccount("Vault", v.vault);
+      expect(after.last_check_in.toNumber()).to.equal(now());
+      expect(after.paid_until.toNumber()).to.be.greaterThan(now());
+      expect(ownerBefore - bal(v.owner.address)).to.equal(ANNUAL_FEE + 5000n);
+      expect(bal(admin.address) - tBefore).to.equal(ANNUAL_FEE);
+    });
+
+    it("rejects overdue check-in when neither vault nor owner can cover renewal", async () => {
+      const v = await setupVault({ deposit: 0n });
+      const drain = await funded(1n);
+      const ownerFeeBuffer = 5000n + markerRent();
+      const ownerBalance = bal(v.owner.address);
+      const drainAmount = ownerBalance - ownerFeeBuffer;
+      if (drainAmount > 0n) {
+        await sendIx(transferLamportsIx(v.owner, drain.address, drainAmount), v.owner);
+      }
+
+      const before = fetchAccount("Vault", v.vault);
       advance(366 * DAY);
       await expectFailure(checkInIx(v.owner, v), v.owner, "InsufficientVaultBalance");
       const after = fetchAccount("Vault", v.vault);
-      expect(after.paid_until.toNumber()).to.equal(vBefore.paid_until.toNumber());
-      expect(after.last_check_in.toNumber()).to.equal(vBefore.last_check_in.toNumber());
+      expect(after.last_check_in.toNumber()).to.equal(before.last_check_in.toNumber());
+      expect(after.paid_until.toNumber()).to.equal(before.paid_until.toNumber());
     });
 
     it("rejects overdue owner_withdraw when accrued renewal fees cannot be paid", async () => {
@@ -1125,10 +1159,13 @@ describe("deadbolt vault", () => {
         programAddress,
         accounts: [
           ws(depositor),
+          r(configPDA),
           w(v.vault),
           r(mint.address),
           w(depositorAta),
           w(vaultAta),
+          ...feeAccounts(v),
+          r(v.tier),
           r(TOKEN_PROGRAM),
           r(ATA_PROGRAM),
           r(SYSTEM_PROGRAM),
@@ -1186,11 +1223,14 @@ describe("deadbolt vault", () => {
         programAddress,
         accounts: [
           ws(v.owner),
+          r(configPDA),
           w(v.vault),
           r(safeOverride ?? v.safe.address),
           r(mint.address),
           w(vaultAta),
           w(safeAta),
+          ...feeAccounts(v),
+          r(v.tier),
           r(TOKEN_PROGRAM),
           r(ATA_PROGRAM),
           r(SYSTEM_PROGRAM),
@@ -1530,6 +1570,19 @@ describe("deadbolt vault", () => {
       await expectFailure(await withdrawTokenIx(v, 1_000n), v.owner, "VaultInactive");
     });
 
+    it("owner_withdraw_token remains non-blocking when overdue renewal cannot be paid", async () => {
+      const v = await setupVault({ deposit: 0n });
+      const ownerAta = await fundTokens(v.owner, 2_000n);
+      await sendIx(await depositTokenIx(v.owner, ownerAta, v, 2_000n), v.owner);
+      const before = fetchAccount("Vault", v.vault);
+      advance(366 * DAY);
+      await sendIx(await withdrawTokenIx(v, 1_000n), v.owner);
+      const after = fetchAccount("Vault", v.vault);
+      expect(after.last_check_in.toNumber()).to.equal(before.last_check_in.toNumber());
+      expect(after.paid_until.toNumber()).to.equal(before.paid_until.toNumber());
+      expect(tokenAmount(await ataFor(v.safe.address, mint.address))).to.equal(1_000n);
+    });
+
     it("close_vault can close an empty vault ATA but keeps the vault account alive", async () => {
       const v = await setupVault({ deposit: SOL });
       const ownerAta = await fundTokens(v.owner, 1_000n);
@@ -1569,6 +1622,17 @@ describe("deadbolt vault", () => {
       expect(isClosed(v.vault)).to.equal(false);
       expect(bal(v.vault)).to.equal(vaultRent());
       expect(fetchAccount<any>("Vault", v.vault).is_active).to.equal(false);
+    });
+
+    it("close_vault remains non-blocking when overdue renewal cannot be paid", async () => {
+      const v = await setupVault({ deposit: 0n });
+      const before = fetchAccount("Vault", v.vault);
+      advance(366 * DAY);
+      await sendIx(await closeVaultIx(v.owner, v), v.owner);
+      const after = fetchAccount<any>("Vault", v.vault);
+      expect(after.is_active).to.equal(false);
+      expect(after.last_check_in.toNumber()).to.equal(before.last_check_in.toNumber());
+      expect(after.paid_until.toNumber()).to.equal(before.paid_until.toNumber());
     });
 
     it("rejects close_vault with the owner wallet as safe_wallet", async () => {
@@ -1649,7 +1713,7 @@ describe("deadbolt vault", () => {
   describe("update_timeout", () => {
     const updIx = (signer: Signer, v: VaultSetup, t: number) => ({
       programAddress,
-      accounts: [rs(signer), r(configPDA), w(v.vault)],
+      accounts: [ws(signer), r(configPDA), w(v.vault), ...feeAccounts(v), r(v.tier), r(SYSTEM_PROGRAM)],
       data: coder.instruction.encode("update_timeout", { new_timeout_seconds: new BN(t) }),
     });
 
@@ -1666,6 +1730,19 @@ describe("deadbolt vault", () => {
       expect(after.paid_until.toNumber()).to.equal(before.paid_until.toNumber());
       expect(bal(v.vault)).to.equal(vBal);
       expect(bal(admin.address)).to.equal(tBal);
+    });
+
+    it("overdue update_timeout tops up renewal from owner when vault SOL is insufficient", async () => {
+      const v = await setupVault({ deposit: 0n, timeout: 7 * DAY });
+      advance(366 * DAY);
+      const ownerBefore = bal(v.owner.address);
+      const tBefore = bal(admin.address);
+      await sendIx(updIx(v.owner, v, 2 * DAY), v.owner);
+      const after = fetchAccount("Vault", v.vault);
+      expect(after.last_check_in.toNumber()).to.equal(now());
+      expect(after.paid_until.toNumber()).to.be.greaterThan(now());
+      expect(ownerBefore - bal(v.owner.address)).to.equal(ANNUAL_FEE + 5000n);
+      expect(bal(admin.address) - tBefore).to.equal(ANNUAL_FEE);
     });
 
     it("shortened timeout does not cause instant expiry", async () => {
@@ -1708,6 +1785,25 @@ describe("deadbolt vault", () => {
       );
       await expectFailure(updIx(v.owner, v, DAY), v.owner, "VaultInactive");
     });
+
+    it("rejects overdue update_timeout when neither vault nor owner can cover renewal", async () => {
+      const v = await setupVault({ deposit: 0n, timeout: DAY });
+      const drain = await funded(1n);
+      const ownerBalance = bal(v.owner.address);
+      const ownerFeeBuffer = 5000n + markerRent();
+      const drainAmount = ownerBalance - ownerFeeBuffer;
+      if (drainAmount > 0n) {
+        await sendIx(transferLamportsIx(v.owner, drain.address, drainAmount), v.owner);
+      }
+
+      const before = fetchAccount("Vault", v.vault);
+      advance(366 * DAY);
+      await expectFailure(updIx(v.owner, v, 2 * DAY), v.owner, "InsufficientVaultBalance");
+      const after = fetchAccount("Vault", v.vault);
+      expect(after.timeout_seconds.toNumber()).to.equal(before.timeout_seconds.toNumber());
+      expect(after.last_check_in.toNumber()).to.equal(before.last_check_in.toNumber());
+      expect(after.paid_until.toNumber()).to.equal(before.paid_until.toNumber());
+    });
   });
 
   describe("fee grandfathering and fee cap", () => {
@@ -1725,7 +1821,7 @@ describe("deadbolt vault", () => {
 
     const checkInIx = (v: VaultSetup) => ({
       programAddress,
-      accounts: [rs(v.owner), r(configPDA), w(v.vault), ...feeAccounts(v), r(v.tier)],
+      accounts: [ws(v.owner), r(configPDA), w(v.vault), ...feeAccounts(v), r(v.tier), r(SYSTEM_PROGRAM)],
       data: coder.instruction.encode("check_in", {}),
     });
 
