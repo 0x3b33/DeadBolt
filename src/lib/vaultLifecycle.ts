@@ -73,8 +73,13 @@ export const closeVault = async (
     if (!owner) return { success: false, error: 'Wallet not connected' };
     try {
         const program = programFor(provider);
-        const vault = await fetchVault<VaultData>(program, vaultAddress);
+        const [vault, config] = await Promise.all([
+            fetchVault<VaultData>(program, vaultAddress),
+            sdk.getConfig(),
+        ]);
+        if (!config.success || !config.data) return { success: false, error: config.error };
         if (!vault.owner.equals(owner)) return { success: false, error: 'Only the vault owner can close it' };
+        const partner = vault.partnerWallet ?? config.data.platformTreasury;
 
         const holdings = await sdk.getTokenHoldings(vaultAddress);
         if (!holdings.success) return { success: false, error: holdings.error };
@@ -93,6 +98,12 @@ export const closeVault = async (
                 config: vault.config,
                 vault: vaultAddress,
                 safeWallet: vault.safeWallet,
+                platformTreasury: config.data.platformTreasury,
+                partner,
+                partnerTier: PublicKey.findProgramAddressSync(
+                    [Buffer.from('partner'), vault.config.toBuffer(), partner.toBuffer()],
+                    program.programId,
+                )[0],
                 closedMarker: PublicKey.findProgramAddressSync([Buffer.from('closed'), vaultAddress.toBuffer()], program.programId)[0],
                 tokenProgram: TOKEN_PROGRAM_ID,
                 systemProgram: SystemProgram.programId,

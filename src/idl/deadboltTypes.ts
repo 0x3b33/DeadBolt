@@ -28,6 +28,7 @@ export type Workspace = {
       "accounts": [
         {
           "name": "owner",
+          "writable": true,
           "signer": true,
           "relations": [
             "vault"
@@ -117,6 +118,10 @@ export type Workspace = {
               }
             ]
           }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": []
@@ -357,6 +362,41 @@ export type Workspace = {
         {
           "name": "safeWallet",
           "writable": true
+        },
+        {
+          "name": "platformTreasury",
+          "writable": true
+        },
+        {
+          "name": "partner",
+          "writable": true
+        },
+        {
+          "name": "partnerTier",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  97,
+                  114,
+                  116,
+                  110,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config"
+              },
+              {
+                "kind": "account",
+                "path": "partner"
+              }
+            ]
+          }
         },
         {
           "name": "closedMarker",
@@ -688,6 +728,32 @@ export type Workspace = {
           "signer": true
         },
         {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.authority",
+                "account": "config"
+              }
+            ]
+          },
+          "relations": [
+            "vault"
+          ]
+        },
+        {
           "name": "vault",
           "writable": true,
           "pda": {
@@ -810,6 +876,41 @@ export type Workspace = {
                 89
               ]
             }
+          }
+        },
+        {
+          "name": "platformTreasury",
+          "writable": true
+        },
+        {
+          "name": "partner",
+          "writable": true
+        },
+        {
+          "name": "partnerTier",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  97,
+                  114,
+                  116,
+                  110,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config"
+              },
+              {
+                "kind": "account",
+                "path": "partner"
+              }
+            ]
           }
         },
         {
@@ -1033,6 +1134,32 @@ export type Workspace = {
           ]
         },
         {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.authority",
+                "account": "config"
+              }
+            ]
+          },
+          "relations": [
+            "vault"
+          ]
+        },
+        {
           "name": "vault",
           "writable": true,
           "pda": {
@@ -1244,6 +1371,41 @@ export type Workspace = {
                 89
               ]
             }
+          }
+        },
+        {
+          "name": "platformTreasury",
+          "writable": true
+        },
+        {
+          "name": "partner",
+          "writable": true
+        },
+        {
+          "name": "partnerTier",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  97,
+                  114,
+                  116,
+                  110,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config"
+              },
+              {
+                "kind": "account",
+                "path": "partner"
+              }
+            ]
           }
         },
         {
@@ -1711,6 +1873,7 @@ export type Workspace = {
       "accounts": [
         {
           "name": "owner",
+          "writable": true,
           "signer": true,
           "relations": [
             "vault"
@@ -1769,6 +1932,45 @@ export type Workspace = {
               }
             ]
           }
+        },
+        {
+          "name": "platformTreasury",
+          "writable": true
+        },
+        {
+          "name": "partner",
+          "writable": true
+        },
+        {
+          "name": "partnerTier",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  97,
+                  114,
+                  116,
+                  110,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config"
+              },
+              {
+                "kind": "account",
+                "path": "partner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [

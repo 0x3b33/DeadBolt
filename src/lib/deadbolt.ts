@@ -692,13 +692,22 @@ export class DeadBoltSDK {
             return { success: false, error: 'The check-in timer must be between 1 minute and 10 years.' };
         try {
             if (!(await this.testConnection())) return { success: false, error: 'Network unavailable' };
-            const vault = await this.loadVault(vaultAddress);
+            const [vault, cfg] = await Promise.all([this.loadVault(vaultAddress), this.getConfig()]);
+            if (!cfg.success || !cfg.data) return { success: false, error: cfg.error };
             if (!vault.owner.equals(owner)) return { success: false, error: 'Only the vault owner can change the timer.' };
             if (!vault.isActive) return { success: false, error: 'This vault is no longer active.' };
-            // lib.rs: update_timeout(new_timeout_seconds: i64), accounts = { owner, config, vault }.
+            const partner = this.partnerFor(vault, cfg.data);
             const builder = this.program.methods
                 .updateTimeout(new BN(newTimeoutSeconds))
-                .accountsPartial({ owner, config: vault.config, vault: vaultAddress });
+                .accountsPartial({
+                    owner,
+                    config: vault.config,
+                    vault: vaultAddress,
+                    platformTreasury: cfg.data.platformTreasury,
+                    partner,
+                    partnerTier: this.derivePartnerTier(partner),
+                    systemProgram: SystemProgram.programId,
+                });
 
             // Simulate first so on-chain rejections surface here in plain English
             // instead of a wallet "Failed to simulate" / "Unknown action" popup.
@@ -726,7 +735,15 @@ export class DeadBoltSDK {
             const payer = cfg.data.platformTreasury;
             const ix = await this.program.methods
                 .updateTimeout(new BN(MIN_TIMEOUT_SECONDS))
-                .accountsPartial({ owner: payer, config: this.configAddress, vault: this.configAddress })
+                .accountsPartial({
+                    owner: payer,
+                    config: this.configAddress,
+                    vault: this.configAddress,
+                    platformTreasury: cfg.data.platformTreasury,
+                    partner: cfg.data.platformTreasury,
+                    partnerTier: this.derivePartnerTier(cfg.data.platformTreasury),
+                    systemProgram: SystemProgram.programId,
+                })
                 .instruction();
             const sim = await this.simulate([ix], payer);
             const logs = (sim.logs ?? []).join('\n');
@@ -849,6 +866,7 @@ export class DeadBoltSDK {
                 vault: vaultAddress,
                 platformTreasury: cfg.data.platformTreasury,
                 partner: this.partnerFor(vault, cfg.data),
+                systemProgram: SystemProgram.programId,
             });
             return { success: true, data: { signature: await this.send(builder) } };
         } catch (error) {
@@ -909,14 +927,21 @@ export class DeadBoltSDK {
         const depositor = this.provider.publicKey;
         if (!depositor) return { success: false, error: 'Wallet not connected' };
         try {
+            const [vault, cfg] = await Promise.all([this.loadVault(vaultAddress), this.getConfig()]);
+            if (!cfg.success || !cfg.data) return { success: false, error: cfg.error };
             const amount = this.safeBN(rawAmount);
             if (amount.lte(new BN(0))) return { success: false, error: 'Amount must be greater than 0' };
+            const partner = this.partnerFor(vault, cfg.data);
             const builder = this.program.methods.depositToken(amount).accountsPartial({
                 depositor,
+                config: this.configAddress,
                 vault: vaultAddress,
                 mint,
                 depositorTokenAccount: sourceTokenAccount ?? getAssociatedTokenAddressSync(mint, depositor),
                 vaultTokenAccount: getAssociatedTokenAddressSync(mint, vaultAddress, true),
+                platformTreasury: cfg.data.platformTreasury,
+                partner,
+                partnerTier: this.derivePartnerTier(partner),
                 tokenProgram: TOKEN_PROGRAM_ID,
                 associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
                 systemProgram: SystemProgram.programId,
@@ -931,14 +956,21 @@ export class DeadBoltSDK {
         const owner = this.provider.publicKey;
         if (!owner) return { success: false, error: 'Wallet not connected' };
         try {
+            const [vault, cfg] = await Promise.all([this.loadVault(vaultAddress), this.getConfig()]);
+            if (!cfg.success || !cfg.data) return { success: false, error: cfg.error };
             const amount = this.safeBN(rawAmount);
             if (amount.lte(new BN(0))) return { success: false, error: 'Amount must be greater than 0' };
+            const partner = this.partnerFor(vault, cfg.data);
             const builder = this.program.methods.ownerWithdrawToken(amount).accountsPartial({
                 owner,
+                config: this.configAddress,
                 vault: vaultAddress,
                 mint,
                 vaultTokenAccount: getAssociatedTokenAddressSync(mint, vaultAddress, true),
                 safeWallet: safe, safeTokenAccount: getAssociatedTokenAddressSync(mint, safe, true),
+                platformTreasury: cfg.data.platformTreasury,
+                partner,
+                partnerTier: this.derivePartnerTier(partner),
                 tokenProgram: TOKEN_PROGRAM_ID,
                 associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
                 systemProgram: SystemProgram.programId,
